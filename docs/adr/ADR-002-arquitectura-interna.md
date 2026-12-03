@@ -42,7 +42,7 @@ La implementación concreta de la arquitectura hexagonal en Reservas y Beneficio
 
 Se conserva la propuesta de capas para Catálogo y hexagonal para Reservas y Beneficios. La primera favorece una organización simple de consultas del catálogo; la segunda permite que las reglas de agenda y saldos dependan de abstracciones en lugar de transportes y motores concretos. A cambio, requiere interfaces y adaptadores que todavía no existen y que no deben agregarse solo para aparentar un estilo distinto.
 
-La inspección muestra que Catálogo concentra modelo, handlers y acceso directo a `*mongo.Collection` en `cmd/api/main.go`; solo la observabilidad está separada en otro archivo. No se acredita una arquitectura por capas implementada. Reservas y Beneficios contienen únicamente `cmd/api/main.go` con salud HTTP: no hay núcleo, puertos ni adaptadores hexagonales de negocio.
+*(Estado al 23/10/2026, superado; ver «Implementación actual» al final.)* La inspección muestra que Catálogo concentra modelo, handlers y acceso directo a `*mongo.Collection` en `cmd/api/main.go`; solo la observabilidad está separada en otro archivo. No se acredita una arquitectura por capas implementada. Reservas y Beneficios contienen únicamente `cmd/api/main.go` con salud HTTP: no hay núcleo, puertos ni adaptadores hexagonales de negocio.
 
 La decisión está documentada como propuesta justificada, pendiente de ratificación y de definir dependencias internas concretas. Para cerrar el diseño, explicitar los límites HTTP → aplicación → persistencia de Catálogo y adaptadores → casos de uso/dominio ← puertos en los servicios hexagonales; su materialización y la demostración de dos estilos reconocibles corresponden al desarrollo posterior. No se refactoriza código en esta revisión. Ver [cierre de Entrega 2](../ENTREGA-2.md).
 
@@ -65,4 +65,10 @@ No se permiten ciclos entre capas, importaciones desde dominio hacia adaptadores
 
 Capas mantiene simple el flujo documental de Catálogo; hexagonal protege las reglas más sensibles de agenda y saldos de cambios de transporte y persistencia. Se acepta mayor trabajo de interfaces y traducciones en los servicios hexagonales. No se exige crear un archivo por cada clase o abstracción: las responsabilidades y dirección de dependencias deben ser reconocibles.
 
-**Implementación actual:** Catálogo todavía accede a MongoDB desde handlers; los otros dos servicios solo ofrecen salud. Las tablas anteriores son diseño, no descripción del código actual. No se modifican servicios en este cierre.
+**Implementación actual (actualizado el 03/12/2026):** los párrafos de la revisión de la Entrega 2 describen el estado de ese momento y se conservan como historia de la decisión. Hoy el código queda así:
+
+- **Beneficios (hexagonal):** la lógica de puntos, canjes y eventos depende de puertos propios (`almacenPuntos`, `programaStore`, `almacenConsumidor`, `almacenFallidos`). El adaptador PostgreSQL (`postgres_store.go`) los implementa, y se conserva un adaptador MongoDB para pruebas históricas. Auth se inyecta como funciones (`verificarUsuario`, `verificarSesion`). GhostKitchen (`ghostkitchen.go`) y RabbitMQ (`consumer.go`) quedan en adaptadores separados.
+- **Reservas (hexagonal parcial):** los adaptadores de salida están en archivos propios: PostgreSQL en `postgres_store.go`, outbox y publicación en `events.go`, y el cliente HTTP de Beneficios en `beneficios.go`. Todavía no se declaran como interfaces.
+- **Catálogo (capas):** separa la entrada HTTP, las validaciones de administración (`catalogo_admin.go`) y la búsqueda y caché (`search_cache.go`). Parte de los handlers todavía usa las colecciones MongoDB directamente.
+
+Deuda técnica aceptada: declarar los puertos de Reservas y sacar de los handlers de Catálogo el acceso a MongoDB.
