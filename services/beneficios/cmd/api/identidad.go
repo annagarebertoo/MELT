@@ -30,7 +30,7 @@ func (s *Servidor) requiereCliente() gin.HandlerFunc {
 			c.AbortWithStatusJSON(503, gin.H{"error": gin.H{"code": "AUTH_NO_DISPONIBLE", "message": "No se pudo verificar la sesión."}})
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 		defer cancel()
 		identidad, err := s.verificarSesion(ctx, "Bearer "+partes[1])
 		if errors.Is(err, errSesionInvalida) {
@@ -54,7 +54,7 @@ func (s *Servidor) requiereCliente() gin.HandlerFunc {
 }
 
 func verificadorSesionAuth(base string) func(context.Context, string) (identidadCliente, error) {
-	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, bearer string) (identidadCliente, error) {
 		if base == "" {
 			return identidadCliente{}, errors.New("Auth no configurado")

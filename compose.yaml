@@ -22,6 +22,7 @@ services:
       context: ./services/catalogo-profesionales
     environment:
       MONGODB_URI: ${MONGODB_URI:?Defini MONGODB_URI con la URI compartida de MongoDB Atlas}
+      MELT_TIMEOUT_FACTOR: ${MELT_TIMEOUT_FACTOR:-1}
       CATALOGO_MONGODB_DATABASE: ${CATALOGO_MONGODB_DATABASE:-catalogo_db}
       PROFESIONALES_MONGODB_DATABASE: ${PROFESIONALES_MONGODB_DATABASE:-profesionales_db}
       PORT: "8081"
@@ -56,6 +57,7 @@ services:
     environment:
       PORT: "8082"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+      MELT_TIMEOUT_FACTOR: ${MELT_TIMEOUT_FACTOR:-1}
       RESERVAS_DATABASE_URL: ${RESERVAS_DATABASE_URL:?Defini RESERVAS_DATABASE_URL con la conexión privada de Supabase}
       MELT_TIMEZONE: ${MELT_TIMEZONE:-America/Argentina/Buenos_Aires}
       PAGOS_URL: ${PAGOS_URL:-http://pagos:8085}
@@ -94,6 +96,7 @@ services:
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
       MONGODB_URI: ${MONGODB_URI:?Defini MONGODB_URI con la URI compartida de MongoDB Atlas}
       AUTH_MONGODB_DATABASE: ${AUTH_MONGODB_DATABASE:-usuarios_db}
+      MELT_TIMEOUT_FACTOR: ${MELT_TIMEOUT_FACTOR:-1}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Defini AUTH_JWT_SECRET en tu entorno}
       BENEFICIOS_URL: http://beneficios:8083
       CATALOGO_URL: http://catalogo-profesionales:8081
@@ -116,6 +119,7 @@ services:
       BENEFICIOS_INVITATION_SECRET: ${BENEFICIOS_INVITATION_SECRET:-}
       MELT_PUBLIC_URL: ${MELT_PUBLIC_URL:-http://localhost:8080}
       BENEFICIOS_PARTNER_KEY: ${BENEFICIOS_PARTNER_KEY:-}
+      MELT_TIMEOUT_FACTOR: ${MELT_TIMEOUT_FACTOR:-1}
       BENEFICIOS_DATABASE_URL: ${BENEFICIOS_DATABASE_URL:?Defini BENEFICIOS_DATABASE_URL con la conexión privada de Supabase}
       MELT_INTERNAL_KEY: ${MELT_INTERNAL_KEY:?Defini MELT_INTERNAL_KEY para la comunicación interna}
       GHOSTKITCHEN_API_KEY: ${GHOSTKITCHEN_API_KEY:-}

@@ -48,7 +48,7 @@ func newGhostKitchenClient(apiKey string, transport http.RoundTripper, baseURL s
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	return &ghostKitchenClient{baseURL: strings.TrimRight(baseURL, "/"), apiKey: strings.TrimSpace(apiKey), http: &http.Client{Transport: transport, Timeout: 3 * time.Second}}
+	return &ghostKitchenClient{baseURL: strings.TrimRight(baseURL, "/"), apiKey: strings.TrimSpace(apiKey), http: &http.Client{Transport: transport, Timeout: plazo(3 * time.Second)}}
 }
 
 func ghostKitchenFromEnv() *ghostKitchenClient {
@@ -135,7 +135,7 @@ func (s *Servidor) proxyGhostKitchen(c *gin.Context, method, path string, query 
 	if correlationID == "" {
 		correlationID = c.GetHeader("X-Correlation-ID")
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(30*time.Second))
 	defer cancel()
 	response, err := client.request(ctx, method, path, query, body, correlationID)
 	if err != nil {

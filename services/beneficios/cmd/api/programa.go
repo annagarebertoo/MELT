@@ -435,7 +435,7 @@ func (s *Servidor) listarRecompensas(c *gin.Context) {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "El programa de beneficios no está disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	items, err := s.programa.listarRecompensas(ctx, true)
 	if err != nil {
@@ -451,7 +451,7 @@ func (s *Servidor) guardarRecompensa(c *gin.Context) {
 		errorJSON(c, 400, "RECOMPENSA_INVALIDA", "Completá nombre, ID, costo en puntos y una modalidad de descuento válida.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	if err := s.programa.guardarRecompensa(ctx, item); err != nil {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudo guardar la recompensa.")
@@ -461,7 +461,7 @@ func (s *Servidor) guardarRecompensa(c *gin.Context) {
 }
 
 func (s *Servidor) listarReglas(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	items, err := s.programa.listarReglas(ctx)
 	if err != nil {
@@ -477,7 +477,7 @@ func (s *Servidor) guardarRegla(c *gin.Context) {
 		errorJSON(c, 400, "REGLA_INVALIDA", "Indicá el tratamiento y una cantidad de puntos entera igual o mayor que cero.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	if err := s.programa.guardarRegla(ctx, item); err != nil {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudo guardar la regla.")
@@ -496,7 +496,7 @@ func (s *Servidor) canjearRecompensa(c *gin.Context) {
 		errorJSON(c, 400, "CANJE_INVALIDO", "Indicá solicitudId único y recompensaId.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	item, repeated, err := s.programa.canjear(ctx, userID, req.RecompensaID, req.SolicitudID)
 	switch {
@@ -518,7 +518,7 @@ func (s *Servidor) canjearRecompensa(c *gin.Context) {
 }
 
 func (s *Servidor) misCanjes(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	items, err := s.programa.listarCanjes(ctx, c.GetString("authUserID"))
 	if err != nil {
@@ -543,7 +543,7 @@ func (s *Servidor) canjeInterno(accion string) gin.HandlerFunc {
 			errorJSON(c, 400, "CANJE_INVALIDO", "Solicitud de canje inválida.")
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 		defer cancel()
 		var item Canje
 		var err error
@@ -569,7 +569,7 @@ func (s *Servidor) agregarRutasPrograma(r *gin.Engine) {
 	r.GET("/mis-canjes", s.requiereCliente(), s.misCanjes)
 	r.POST("/canjes", s.requiereCliente(), s.canjearRecompensa)
 	r.GET("/admin/recompensas", s.requiereAdmin(), func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 		defer cancel()
 		items, err := s.programa.listarRecompensas(ctx, false)
 		if err != nil {
@@ -585,7 +585,7 @@ func (s *Servidor) agregarRutasPrograma(r *gin.Engine) {
 			errorJSON(c, 400, "RECOMPENSA_INVALIDA", "El ID o los datos de recompensa no son válidos.")
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 		defer cancel()
 		if err := s.programa.guardarRecompensa(ctx, item); err != nil {
 			errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudo guardar la recompensa.")
@@ -618,7 +618,7 @@ func (s *Servidor) listarMensajesFallidos(c *gin.Context) {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudieron consultar los mensajes fallidos.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	items, err := almacen.listarMensajesFallidos(ctx)
 	if err != nil {
@@ -638,7 +638,7 @@ func (s *Servidor) reintentarMensajeFallido(c *gin.Context) {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudo consultar el mensaje.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(8*time.Second))
 	defer cancel()
 	id := strings.TrimSpace(c.Param("id"))
 	item, err := almacen.obtenerMensajeFallido(ctx, id)
@@ -675,7 +675,7 @@ func (s *Servidor) guardarReglaConID(c *gin.Context, id string, puntos int64) {
 		errorJSON(c, 400, "REGLA_INVALIDA", "La cantidad de puntos debe ser un entero igual o mayor que cero.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	if err := s.programa.guardarRegla(ctx, item); err != nil {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudo guardar la regla.")

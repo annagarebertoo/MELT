@@ -29,7 +29,7 @@ func (s *servidorReservas) registrarNoAsistencia(c *gin.Context) {
 		c.JSON(status, gin.H{"error": gin.H{"code": "PERFIL_PROFESIONAL_NO_DISPONIBLE", "message": err.Error()}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(8*time.Second))
 	defer cancel()
 	item, repetido, err := s.registrarInasistencia(ctx, strings.TrimSpace(c.Param("id")), profesionalID)
 	switch {

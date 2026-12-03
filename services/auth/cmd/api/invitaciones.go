@@ -48,7 +48,7 @@ func (s *authServer) llamarBeneficios(ctx context.Context, path string, payload 
 	if s.beneficiosURL == "" || s.claveInterna == "" {
 		return 0, nil, errors.New("Beneficios no configurado")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, plazo(3*time.Second))
 	defer cancel()
 	body, e := json.Marshal(payload)
 	if e != nil {
@@ -60,7 +60,7 @@ func (s *authServer) llamarBeneficios(ctx context.Context, path string, payload 
 	}
 	q.Header.Set("Content-Type", "application/json")
 	q.Header.Set("X-Melt-Internal-Key", s.claveInterna)
-	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	r, e := client.Do(q)
 	if e != nil {
 		return 0, nil, e
@@ -111,7 +111,7 @@ func (s *authServer) entregarAcreditacion(ctx context.Context, u *Usuario) (deli
 	}
 	defer func() {
 		if deliveryErr != nil {
-			retryCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			retryCtx, cancel := context.WithTimeout(context.Background(), plazo(2*time.Second))
 			defer cancel()
 			_, _ = s.users.UpdateOne(retryCtx, bson.M{"id": u.ID, "acreditacionPendiente": u.AcreditacionPendiente}, bson.M{"$set": bson.M{"acreditacionIntentoEn": time.Now().UTC()}})
 		}
@@ -130,7 +130,7 @@ func (s *authServer) procesarAcreditaciones(ctx context.Context) {
 	if s.users == nil || s.beneficiosURL == "" || s.claveInterna == "" {
 		return
 	}
-	batchCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	batchCtx, cancel := context.WithTimeout(ctx, plazo(4*time.Second))
 	cursor, e := s.users.Find(batchCtx, bson.M{"acreditacionPendiente": bson.M{"$exists": true, "$ne": ""}, "activo": true}, options.Find().SetSort(bson.D{{Key: "acreditacionIntentoEn", Value: 1}, {Key: "creadoEn", Value: 1}}).SetLimit(20).SetProjection(bson.M{"id": 1, "email": 1, "acreditacionPendiente": 1}))
 	if e != nil {
 		cancel()
@@ -146,7 +146,7 @@ func (s *authServer) procesarAcreditaciones(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		deliveryCtx, stop := context.WithTimeout(ctx, 4*time.Second)
+		deliveryCtx, stop := context.WithTimeout(ctx, plazo(4*time.Second))
 		_ = s.entregarAcreditacion(deliveryCtx, &usuarios[i])
 		stop()
 	}
@@ -191,7 +191,7 @@ func (s *authServer) buscarUsuarioInterno(c *gin.Context) {
 		c.Status(400)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 	defer cancel()
 	var u Usuario
 	e = s.users.FindOne(ctx, bson.M{"email": email}, options.FindOne().SetProjection(bson.M{"id": 1, "emailVerificado": 1, "activo": 1})).Decode(&u)
@@ -229,7 +229,7 @@ func (s *authServer) verificarEmailInterno(c *gin.Context) {
 		c.Status(400)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 	defer cancel()
 	result, e := s.users.UpdateOne(ctx, bson.M{"id": req.UsuarioID, "email": email, "activo": true}, bson.M{"$set": bson.M{"emailVerificado": true}})
 	if e != nil {

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -172,7 +173,7 @@ func main() {
 	}
 	defer apagarTrazas(context.Background())
 	telInstrumentarClientesHTTP()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(10*time.Second))
 	defer cancel()
 	pg, err := abrirReservasPostgres(ctx)
 	if err != nil {
@@ -192,7 +193,7 @@ func main() {
 		authURL = "http://auth:8084"
 	}
 	rabbitURL := strings.TrimSpace(os.Getenv("RABBITMQ_URL"))
-	s := &servidorReservas{pg: pg, catalogoURL: catalogoURL, authURL: authURL, pagosURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PAGOS_URL")), "/"), beneficiosURL: beneficiosURL, internalKey: strings.TrimSpace(os.Getenv("MELT_INTERNAL_KEY")), rabbitURL: rabbitURL, httpClient: &http.Client{Timeout: 7 * time.Second}}
+	s := &servidorReservas{pg: pg, catalogoURL: catalogoURL, authURL: authURL, pagosURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PAGOS_URL")), "/"), beneficiosURL: beneficiosURL, internalKey: strings.TrimSpace(os.Getenv("MELT_INTERNAL_KEY")), rabbitURL: rabbitURL, httpClient: &http.Client{Timeout: plazo(7 * time.Second)}}
 	publisherCtx, cancelPublisher := context.WithCancel(context.Background())
 	defer cancelPublisher()
 	go s.publicarEventos(publisherCtx)
@@ -398,7 +399,7 @@ func (s *servidorReservas) resolverPerfilProfesional(ctx context.Context, authUs
 	req.Header.Set("X-Melt-Internal-Key", s.internalKey)
 	client := s.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client = &http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -431,7 +432,7 @@ func (s *servidorReservas) nombreClienteInterno(ctx context.Context, userID stri
 	req.Header.Set("X-Melt-Internal-Key", s.internalKey)
 	client := s.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Second}
+		client = &http.Client{Timeout: plazo(3 * time.Second)}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -551,7 +552,7 @@ func (s *servidorReservas) consultarAgenda(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "PROFESIONAL_REQUERIDO", "message": "Indicá un perfil profesional."}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	if s.pg != nil {
 		guardadas, err := s.pg.agendas(ctx, profesionalID)
@@ -629,7 +630,7 @@ func (s *servidorReservas) guardarAgenda(c *gin.Context) {
 	if len(bloques) > 0 {
 		doc.HoraInicio, doc.HoraFin = bloques[0].Inicio, bloques[len(bloques)-1].Fin
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	if err := s.asegurarAgendaControl(ctx, profesionalID, req.DiaSemana); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo bloquear la modificación de agenda"})
@@ -701,7 +702,7 @@ func (s *servidorReservas) disponibilidad(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "PARAMETROS_INVALIDOS", "message": "Usá profesionalId y fecha (YYYY-MM-DD)."}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	tratamientoID := strings.TrimSpace(c.Query("tratamientoId"))
 	if tratamientoID == "" {
@@ -738,30 +739,76 @@ func (s *servidorReservas) disponibilidad(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "AGENDA_INVALIDA", "message": "La agenda del profesional contiene bloques o rangos horarios inválidos."}})
 		return
 	}
-	var slots []string
 	u := c.MustGet("identidad").(identidad)
 	clienteID := ""
 	if tieneRol(u, "cliente") {
 		clienteID = u.ID
 	}
+	// Los horarios pasados se descartan antes de consultar la base, y los
+	// candidatos se verifican en paralelo (acotado al pool de conexiones) para
+	// no sumar la latencia de cada consulta cuando la base está lejos.
+	ahora := time.Now()
+	var candidatos []time.Time
 	for _, bloque := range bloques {
 		startMin, _ := parseHora(bloque.Inicio)
 		endMin, _ := parseHora(bloque.Fin)
 		for m := primerIntervaloDe15Minutos(startMin); m+dur <= endMin; m += 15 {
 			start := base.Add(time.Duration(m) * time.Minute)
-			end := start.Add(time.Duration(dur) * time.Minute)
-			ocupado, busyErr := s.horarioOcupado(ctx, prof, clienteID, tratamiento.CategoriaID, start, end)
-			if busyErr != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo consultar disponibilidad"})
-				return
-			}
-			if !ocupado && start.After(time.Now()) {
-				slots = append(slots, start.Format("15:04"))
+			if start.After(ahora) {
+				candidatos = append(candidatos, start)
 			}
 		}
 	}
-	if slots == nil {
-		slots = []string{}
+	if s.pg != nil && len(candidatos) > 0 {
+		desde, hasta := candidatos[0], candidatos[0]
+		for _, start := range candidatos {
+			if start.Before(desde) {
+				desde = start
+			}
+			if start.After(hasta) {
+				hasta = start
+			}
+		}
+		hasta = hasta.Add(time.Duration(dur) * time.Minute)
+		ocupacion, err := s.cargarOcupacionDia(ctx, prof, clienteID, tratamiento.CategoriaID, desde, hasta)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo consultar disponibilidad"})
+			return
+		}
+		slots := []string{}
+		for _, start := range candidatos {
+			if !ocupacion.ocupado(start, start.Add(time.Duration(dur)*time.Minute)) {
+				slots = append(slots, start.Format("15:04"))
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"profesionalId": prof, "fecha": c.Query("fecha"), "duracionMinutos": dur, "horarios": slots})
+		return
+	}
+	libres := make([]bool, len(candidatos))
+	errs := make([]error, len(candidatos))
+	sem := make(chan struct{}, 5)
+	var wg sync.WaitGroup
+	for i, start := range candidatos {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, start time.Time) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			end := start.Add(time.Duration(dur) * time.Minute)
+			ocupado, busyErr := s.horarioOcupado(ctx, prof, clienteID, tratamiento.CategoriaID, start, end)
+			libres[i], errs[i] = !ocupado, busyErr
+		}(i, start)
+	}
+	wg.Wait()
+	slots := []string{}
+	for i, start := range candidatos {
+		if errs[i] != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo consultar disponibilidad"})
+			return
+		}
+		if libres[i] {
+			slots = append(slots, start.Format("15:04"))
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"profesionalId": prof, "fecha": c.Query("fecha"), "duracionMinutos": dur, "horarios": slots})
 }
@@ -935,7 +982,7 @@ func (s *servidorReservas) crearTurno(c *gin.Context) {
 	}
 	req.ProfesionalID = strings.TrimSpace(req.ProfesionalID)
 	req.TratamientoID = strings.TrimSpace(req.TratamientoID)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	tratamiento, status, catErr := s.obtenerTratamiento(ctx, req.TratamientoID)
 	if catErr != nil {
@@ -1050,7 +1097,7 @@ func (s *servidorReservas) listarTurnos(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "PERMISOS_INSUFICIENTES", "message": "No tenés permisos para consultar turnos."}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	if s.pg != nil {
 		out, err := s.pg.listarTurnos(ctx, clienteFiltro, profesionalFiltro)
@@ -1111,7 +1158,7 @@ func (s *servidorReservas) devolverSena(ctx context.Context, pagoID string, impo
 func (s *servidorReservas) cancelarTurno(c *gin.Context) {
 	u := c.MustGet("identidad").(identidad)
 	id := strings.TrimSpace(c.Param("id"))
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	var t turno
 	var getErr error
@@ -1227,7 +1274,7 @@ func importeDevolucion(sena float64, inicio, ahora time.Time) float64 {
 }
 
 func (s *servidorReservas) descartarBloqueoPendiente(id, clienteID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(3*time.Second))
 	defer cancel()
 	var cart bloqueoCarrito
 	var err error
@@ -1250,7 +1297,7 @@ func (s *servidorReservas) descartarBloqueoPendiente(id, clienteID string) {
 
 func (s *servidorReservas) listarCarrito(c *gin.Context) {
 	u := c.MustGet("identidad").(identidad)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	if s.pg != nil {
 		items, err := s.pg.carritosCliente(ctx, u.ID, "pendiente_pago", time.Now().UTC())
@@ -1312,7 +1359,7 @@ func (s *servidorReservas) crearBloqueoCarrito(c *gin.Context) {
 	}
 	req.ProfesionalID = strings.TrimSpace(req.ProfesionalID)
 	req.TratamientoID = strings.TrimSpace(req.TratamientoID)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	t, status, err := s.obtenerTratamiento(ctx, req.TratamientoID)
 	if err != nil {
@@ -1482,7 +1529,7 @@ func (s *servidorReservas) crearBloqueoCarrito(c *gin.Context) {
 func (s *servidorReservas) liberarBloqueoCarrito(c *gin.Context) {
 	u := c.MustGet("identidad").(identidad)
 	id := strings.TrimSpace(c.Param("id"))
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	var cart bloqueoCarrito
 	var cartErr error
@@ -1579,7 +1626,7 @@ func (s *servidorReservas) confirmarTurnoDesdeCarrito(c *gin.Context) {
 func (s *servidorReservas) reintentarDevolucion(c *gin.Context) {
 	u := c.MustGet("identidad").(identidad)
 	id := strings.TrimSpace(c.Param("id"))
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(8*time.Second))
 	defer cancel()
 	var t turno
 	var getErr error

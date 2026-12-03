@@ -53,7 +53,7 @@ func newSearchClient(raw string) *searchClient {
 	if raw == "" {
 		return nil
 	}
-	return &searchClient{base: raw, http: &http.Client{Timeout: 4 * time.Second}, treatmentAlias: searchAliasTreatments, professionalAlias: searchAliasPeople}
+	return &searchClient{base: raw, http: &http.Client{Timeout: plazo(4 * time.Second)}, treatmentAlias: searchAliasTreatments, professionalAlias: searchAliasPeople}
 }
 
 func (s *searchClient) request(ctx context.Context, method, path string, body []byte) ([]byte, error) {
@@ -202,7 +202,7 @@ func (s *Servidor) releaseIndexerLease(owner string) {
 	if s.control == nil || owner == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(time.Second))
 	defer cancel()
 	if _, err := s.control.UpdateOne(ctx, bson.M{"_id": "opensearch_indexer", "leaseOwner": owner}, bson.M{"$set": bson.M{"leaseUntil": time.Now().UTC()}}); err != nil {
 		slogWarn("catalog_index_lease_release_failed", err)
@@ -210,7 +210,7 @@ func (s *Servidor) releaseIndexerLease(owner string) {
 }
 
 func (s *Servidor) rebuildSearchIndices(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 27*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, plazo(27*time.Second))
 	defer cancel()
 	suffix := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
 	treatmentsIndex := strings.TrimSuffix(s.search.treatmentAlias, "-read") + "-" + suffix

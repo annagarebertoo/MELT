@@ -101,7 +101,7 @@ func main() {
 		slog.Warn("tracing_configuration_failed")
 	} else {
 		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), plazo(3*time.Second))
 			defer cancel()
 			if shutdownTracing(ctx) != nil {
 				slog.Warn("tracing_shutdown_failed")
@@ -114,7 +114,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(10*time.Second))
 	defer cancel()
 
 	cliente, err := mongo.Connect(options.Client().ApplyURI(uri).SetMonitor(mongoMonitor()))
@@ -170,7 +170,7 @@ func main() {
 	defer stop()
 	go func() {
 		<-stopCtx.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), plazo(5*time.Second))
 		defer cancel()
 		if server.Shutdown(ctx) != nil {
 			slog.Warn("http_shutdown_failed")
@@ -194,7 +194,7 @@ func crearRouter(servidor *Servidor, ping func(context.Context) error) *gin.Engi
 	router.GET("/metrics", servidor.metrics)
 
 	router.GET("/health", func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(2*time.Second))
 		defer cancel()
 
 		if err := ping(ctx); err != nil {
@@ -274,7 +274,7 @@ func (s *Servidor) requiereAdmin() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "IDENTIDAD_REQUERIDA", "message": "Iniciá sesión con una cuenta administrativa."}})
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.authVerifyAdminURL, nil)
 		if err != nil {
@@ -282,7 +282,7 @@ func (s *Servidor) requiereAdmin() gin.HandlerFunc {
 			return
 		}
 		req.Header.Set("Authorization", authorization)
-		resp, err := (&http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+		resp, err := (&http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "AUTENTICACION_NO_DISPONIBLE", "message": "No se pudo verificar la sesión."}})
 			return
@@ -305,7 +305,7 @@ func (s *Servidor) listarProfesionales(c *gin.Context) {
 		catalogError(c, 503, "CATALOGO_NO_DISPONIBLE", "Profesionales no disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	filter := bson.D{{Key: "activo", Value: true}}
 	if treatmentID := strings.TrimSpace(c.Query("tratamientoId")); treatmentID != "" {
@@ -420,7 +420,7 @@ func (s *Servidor) listarTratamientos(c *gin.Context) {
 	}
 	useSearch := query.Q != "" && s.search != nil
 	if useSearch && !s.searchIndexFresh() {
-		freshnessCtx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+		freshnessCtx, cancel := context.WithTimeout(c.Request.Context(), plazo(time.Second))
 		if err := s.refreshIndexFreshness(freshnessCtx); err != nil {
 			slog.Warn("catalog_index_freshness_read_failed", "error", err)
 		}
@@ -439,11 +439,11 @@ func (s *Servidor) listarTratamientos(c *gin.Context) {
 		}
 	}
 	if useSearch {
-		searchCtx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+		searchCtx, cancel := context.WithTimeout(c.Request.Context(), plazo(time.Second))
 		result, err := s.search.searchTreatments(searchCtx, query.Q, query.Category, precioMax, precioMaxTexto != "", page, limit, direction, mongoSortField)
 		cancel()
 		if err == nil {
-			categoryCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+			categoryCtx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 			err = s.completarCategoriaIDs(categoryCtx, result.Treatments)
 			cancel()
 		}
@@ -462,7 +462,7 @@ func (s *Servidor) listarTratamientos(c *gin.Context) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	total, err := s.coleccion.CountDocuments(ctx, filtro)
 	if err != nil {
@@ -529,7 +529,7 @@ func (s *Servidor) obtenerTratamiento(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 
 	var tratamiento Tratamiento

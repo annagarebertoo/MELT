@@ -36,7 +36,7 @@ func (s *servidorReservas) completarTratamiento(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "EVENTOS_NO_DISPONIBLES", "message": "No se pudo registrar la realización de forma segura."}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(8*time.Second))
 	defer cancel()
 	item, repetido, err := s.registrarRealizacion(ctx, strings.TrimSpace(c.Param("id")), profesionalID)
 	switch {

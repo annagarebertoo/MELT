@@ -169,7 +169,7 @@ func (s *servidorReservas) checkoutCarrito(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "CHECKOUT_INVALIDO", "message": "No se pudo iniciar la compra. Actualizá el carrito e intentá otra vez."}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(20*time.Second))
 	defer cancel()
 	filter := bson.M{"clienteId": u.ID, "idempotencyKey": req.IdempotencyKey}
 	var order checkoutOperation
@@ -227,7 +227,7 @@ func (s *servidorReservas) verificarRetornoPago(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Retorno de pago inválido"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(20*time.Second))
 	defer cancel()
 	var order checkoutOperation
 	var err error
@@ -271,7 +271,7 @@ func (s *servidorReservas) webhookPagoMP(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Notificación interna inválida"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(20*time.Second))
 	defer cancel()
 	var order checkoutOperation
 	var err error

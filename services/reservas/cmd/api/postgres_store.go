@@ -33,7 +33,7 @@ func abrirReservasPostgres(ctx context.Context) (*postgresStore, error) {
 		return nil, fmt.Errorf("no se pudo configurar PostgreSQL de Reservas: %w", err)
 	}
 	db.SetMaxOpenConns(5)
-	db.SetMaxIdleConns(2)
+	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(30 * time.Minute)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -428,10 +428,21 @@ func (p *postgresStore) insertarBloqueos(ctx context.Context, values []bloqueoTu
 		ctx = txCtx
 	}
 	runner := p.runner(ctx)
-	for _, item := range values {
-		_, err := runner.ExecContext(ctx, `insert into bloqueos_turnos (id,profesional_id,cliente_id,categoria_id,minuto,turno_id,expira_en)
-			values ($1,$2,nullif($3,''),nullif($4,''),$5,$6,$7)`, fmt.Sprintf("%s:%d", item.ProfesionalID, item.Minuto), item.ProfesionalID, item.ClienteID, item.CategoriaID, item.Minuto, item.TurnoID, item.ExpiraEn)
-		if err != nil {
+	// Una sola sentencia con todas las filas: si algún minuto ya está tomado,
+	// falla completa igual que antes, pero sin un viaje a la base por minuto.
+	if len(values) > 0 {
+		var sb strings.Builder
+		sb.WriteString(`insert into bloqueos_turnos (id,profesional_id,cliente_id,categoria_id,minuto,turno_id,expira_en) values `)
+		args := make([]any, 0, len(values)*7)
+		for i, item := range values {
+			if i > 0 {
+				sb.WriteString(",")
+			}
+			b := i * 7
+			fmt.Fprintf(&sb, "($%d,$%d,nullif($%d,''),nullif($%d,''),$%d,$%d,$%d)", b+1, b+2, b+3, b+4, b+5, b+6, b+7)
+			args = append(args, fmt.Sprintf("%s:%d", item.ProfesionalID, item.Minuto), item.ProfesionalID, item.ClienteID, item.CategoriaID, item.Minuto, item.TurnoID, item.ExpiraEn)
+		}
+		if _, err := runner.ExecContext(ctx, sb.String(), args...); err != nil {
 			return err
 		}
 	}
