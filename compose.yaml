@@ -93,6 +93,7 @@ services:
       PORT: "8084"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
       MONGODB_URI: ${MONGODB_URI:?Defini MONGODB_URI con la URI compartida de MongoDB Atlas}
+      AUTH_MONGODB_DATABASE: ${AUTH_MONGODB_DATABASE:-usuarios_db}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Defini AUTH_JWT_SECRET en tu entorno}
       BENEFICIOS_URL: http://beneficios:8083
       CATALOGO_URL: http://catalogo-profesionales:8081
