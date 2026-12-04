@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+// estadosQueOcupanAgenda son los estados de turno que la restricción de
+// exclusión de PostgreSQL (turnos_profesional_id_tstzrange_excl) trata como
+// ocupados. Un turno completado libera sus bloqueos pero sigue ocupando el
+// horario: si la disponibilidad lo ignorara, el pago se aprobaría y la
+// confirmación fallaría al insertar el turno.
+//
 // ocupacionDia reúne en pocas consultas todo lo que horarioOcupado consultaría
 // franja por franja, para que la disponibilidad de un día no dependa de la
 // latencia de la base multiplicada por la cantidad de franjas.
@@ -36,7 +42,7 @@ func (s *servidorReservas) cargarOcupacionDia(ctx context.Context, profesionalID
 	var o ocupacionDia
 	ahora := time.Now().UTC()
 	mDesde, mHasta := desde.UTC().Unix()/60, hasta.UTC().Unix()/60
-	rows, err := s.pg.runner(ctx).QueryContext(ctx, turnoJSON+` where profesional_id=$1 and estado='confirmado' and inicio<$3 and fin>$2) x`, profesionalID, desde, hasta)
+	rows, err := s.pg.runner(ctx).QueryContext(ctx, turnoJSON+` where profesional_id=$1 and estado in ('confirmado','pendiente','completado') and inicio<$3 and fin>$2) x`, profesionalID, desde, hasta)
 	if err != nil {
 		return o, err
 	}

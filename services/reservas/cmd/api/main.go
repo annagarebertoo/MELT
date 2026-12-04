@@ -843,7 +843,7 @@ func (s *servidorReservas) horarioOcupado(ctx context.Context, profesionalID, cl
 		}
 		return false, nil
 	}
-	turnos, err := s.turnos.CountDocuments(ctx, bson.D{{Key: "profesionalId", Value: profesionalID}, {Key: "estado", Value: "confirmado"}, {Key: "inicio", Value: bson.D{{Key: "$lt", Value: fin}}}, {Key: "fin", Value: bson.D{{Key: "$gt", Value: inicio}}}})
+	turnos, err := s.turnos.CountDocuments(ctx, bson.D{{Key: "profesionalId", Value: profesionalID}, {Key: "estado", Value: bson.D{{Key: "$in", Value: bson.A{"confirmado", "pendiente", "completado"}}}}, {Key: "inicio", Value: bson.D{{Key: "$lt", Value: fin}}}, {Key: "fin", Value: bson.D{{Key: "$gt", Value: inicio}}}})
 	if err != nil {
 		return false, err
 	}

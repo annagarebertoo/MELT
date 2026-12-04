@@ -628,3 +628,18 @@ func TestL1PagoSinRetornoSeConciliaPorReferencia(t *testing.T) {
 		t.Fatalf("retorno tardío: %d %s devoluciones=%d", tarde.Code, tarde.Body.String(), f.pagos.totalDevoluciones())
 	}
 }
+
+func TestTurnoCompletadoSigueOcupandoElHorario(t *testing.T) {
+	f := nuevoFixtureConsistencia(t)
+	inicio := f.horario(10, 0)
+	// Un turno ya marcado como realizado no conserva bloqueos, pero la
+	// restricción de exclusión lo sigue contando: no se debe poder retener ni
+	// cobrar ese horario.
+	if _, err := f.db.Exec(`insert into turnos (id,cliente_id,profesional_id,tratamiento_id,inicio,fin,estado) values ('turno-completado-1','cliente-x',$1,$2,$3,$4,'completado')`, profesionalL1, facialL1, inicio, inicio.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.retener(t, "cliente-y", profesionalL1, facialL1, inicio.Add(30*time.Minute)); res.Code == http.StatusCreated {
+		t.Fatalf("se retuvo un horario ocupado por un turno completado: %s", res.Body.String())
+	}
+	f.retenerOK(t, "cliente-y", profesionalL1, facialL1, inicio.Add(time.Hour))
+}
