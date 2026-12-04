@@ -35,10 +35,16 @@ def main():
     d11.check(normalized(configuration) == normalized((ROOT / "infra/nginx/default.conf").read_text(encoding="utf-8")),
               "Container configuration differs from repository")
     d11.docker("compose", "exec", "-T", "gateway", "nginx", "-T")
-    timeouts = {name: re.search(r"\b" + name + r"\s+([^;]+);", configuration).group(1)
-                for name in ["proxy_connect_timeout", "proxy_send_timeout", "proxy_read_timeout"]}
-    d11.check(timeouts == {"proxy_connect_timeout": "2s", "proxy_send_timeout": "5s", "proxy_read_timeout": "5s"},
-              "Unexpected gateway timeout configuration")
+    timeout_names = ["proxy_connect_timeout", "proxy_send_timeout", "proxy_read_timeout"]
+    read_timeouts = lambda text: {name: re.search(r"\b" + name + r"\s+([^;]+);", text).group(1) for name in timeout_names}
+    # Local: 60 s de envío/lectura porque desde Docker local cada consulta a Supabase/Atlas suma latencia de red.
+    timeouts = read_timeouts(configuration)
+    d11.check(timeouts == {"proxy_connect_timeout": "2s", "proxy_send_timeout": "60s", "proxy_read_timeout": "60s"},
+              "Unexpected local gateway timeout configuration")
+    # Render: se verifica el archivo del repositorio que copia infra/nginx/Dockerfile; no se inspecciona el servicio remoto.
+    render_timeouts = read_timeouts((ROOT / "infra/nginx/default.render.conf").read_text(encoding="utf-8"))
+    d11.check(render_timeouts == {"proxy_connect_timeout": "10s", "proxy_send_timeout": "30s", "proxy_read_timeout": "30s"},
+              "Unexpected Render gateway timeout configuration")
     evidence = {
         "captured_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "branch": command("git", "branch", "--show-current"),
@@ -47,6 +53,7 @@ def main():
         "nginx": {"configuration_test": "passed", "container_file_matches_repository": True,
                   "configuration_sha256": hashlib.sha256(normalized(configuration).encode()).hexdigest(),
                   "timeouts": timeouts,
+                  "render_repository_timeouts": render_timeouts,
                   "explicit_proxy_next_upstream_directives": re.findall(r"\bproxy_next_upstream\w*\s+[^;]+;", configuration),
                   "timeout_expiry_or_failover_tested": False},
         "requests": [],

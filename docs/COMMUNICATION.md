@@ -27,14 +27,16 @@ Se valida incrementalmente D5 sobre el flujo existente **cliente HTTP → NGINX 
 
 | Límite | Configuración inspeccionada | Alcance de la comprobación |
 | :--- | :--- | :--- |
-| Conexión NGINX → upstream | `proxy_connect_timeout 2s` | Presencia y sintaxis, sin provocar vencimiento. |
-| Envío NGINX → upstream | `proxy_send_timeout 5s` | Presencia y sintaxis, sin provocar vencimiento. |
-| Lectura NGINX ← upstream | `proxy_read_timeout 5s` | Presencia y sintaxis, sin provocar vencimiento. |
+| Conexión NGINX → upstream | Local (`infra/nginx/default.conf`): `proxy_connect_timeout 2s`. Render (`infra/nginx/default.render.conf`): `10s`. | Presencia y sintaxis, sin provocar vencimiento. |
+| Envío NGINX → upstream | Local: `proxy_send_timeout 60s`. Render: `30s`. | Presencia y sintaxis, sin provocar vencimiento. |
+| Lectura NGINX ← upstream | Local: `proxy_read_timeout 60s`. Render: `30s`. | Presencia y sintaxis, sin provocar vencimiento. |
 | Operaciones de tratamientos → MongoDB | Contexto de 5 segundos en el código existente. | Inspección; no se ralentizó MongoDB. |
 | Salud de Catálogo → MongoDB | Contexto de 2 segundos. | Inspección y respuesta saludable; sin caída provocada. |
 | Recepción de encabezados en Catálogo | `ReadHeaderTimeout` de 5 segundos. | Inspección; no es un límite total de ejecución del handler. |
 
-Los tiempos de envío y lectura del proxy limitan intervalos entre operaciones sucesivas, no garantizan una duración total de cinco segundos para cualquier solicitud. La comprobación `nginx -T` valida y muestra los archivos de configuración del contenedor; no recarga el proceso ni demuestra por sí sola el vencimiento efectivo de esos límites.
+El gateway local usa límites más largos que Render porque, desde Docker local, los servicios consultan Supabase y MongoDB Atlas por internet (unos 200 ms por consulta a Supabase), y los flujos con varias consultas encadenadas superaban los 5 segundos anteriores; Compose monta `default.conf` en el contenedor, mientras que en Render `infra/nginx/Dockerfile` copia `default.render.conf` a la imagen. Ninguno de los dos se configura por variable de entorno: cambiarlos requiere editar el archivo y, en Render, volver a desplegar el gateway.
+
+Los tiempos de envío y lectura del proxy limitan intervalos entre operaciones sucesivas, no garantizan una duración total máxima para cualquier solicitud. La comprobación `nginx -T` valida y muestra los archivos de configuración del contenedor; no recarga el proceso ni demuestra por sí sola el vencimiento efectivo de esos límites.
 
 No hay directivas explícitas `proxy_next_upstream*` en la configuración inspeccionada del gateway. Esto no significa que NGINX jamás reintente: no se validó su comportamiento implícito ante fallas. Tampoco existen llamadas HTTP de negocio entre microservicios con una política de reintentos comprobable. Quedan pendientes la política explícita por operación, las respuestas tardías o ausentes y su relación con la idempotencia. No se considera seguro repetir una escritura por el solo hecho de no haber recibido respuesta.
 
