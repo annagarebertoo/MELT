@@ -154,6 +154,51 @@ func (s *servidorReservas) verificarPagoMP(ctx context.Context, checkoutID, paym
 	return result, nil
 }
 
+var errPagoNoEncontrado = errors.New("Mercado Pago todavía no registra un pago para este checkout")
+
+// buscarPagoMP pide a Pagos el pago de un checkout por su referencia externa.
+// No depende del ID que Mercado Pago agregue a la URL de retorno ni del Webhook.
+func (s *servidorReservas) buscarPagoMP(ctx context.Context, checkoutID string, amount float64) (paymentVerification, error) {
+	var result paymentVerification
+	body, _ := json.Marshal(map[string]any{"importe": amount, "moneda": "ARS", "referencia": checkoutID})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.pagosURL, "/")+"/payments/lookup", strings.NewReader(string(body)))
+	if err != nil {
+		return result, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Melt-Internal-Key", s.internalKey)
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return result, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return result, errPagoNoEncontrado
+	}
+	if resp.StatusCode != http.StatusOK {
+		return result, errors.New("Pagos no pudo buscar la operación en Mercado Pago")
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return result, err
+	}
+	if result.CheckoutID != checkoutID || !validCheckoutKey(result.PaymentID) || result.Currency != "ARS" || math.Abs(result.Amount-amount) > 0.009 {
+		return result, errors.New("la operación encontrada no coincide con el checkout")
+	}
+	return result, nil
+}
+
+// resolverPago verifica el ID que trajo el retorno y, si falta o no coincide,
+// busca el pago del checkout directamente en Mercado Pago.
+func (s *servidorReservas) resolverPago(ctx context.Context, order checkoutOperation, paymentID string) (paymentVerification, error) {
+	if paymentID != "" {
+		verified, err := s.verificarPagoMP(ctx, order.ID, paymentID, order.Sena)
+		if err == nil {
+			return verified, nil
+		}
+	}
+	return s.buscarPagoMP(ctx, order.ID, order.Sena)
+}
+
 func (s *servidorReservas) checkoutCarrito(c *gin.Context) {
 	u := c.MustGet("identidad").(identidad)
 	var req struct {
@@ -184,8 +229,9 @@ func (s *servidorReservas) checkoutCarrito(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo recuperar la compra"})
 		return
 	}
+	existente := !noOrder
 	if noOrder {
-		order, err = s.prepareCheckout(ctx, u.ID, req.IdempotencyKey)
+		order, existente, err = s.prepareCheckout(ctx, u.ID, req.IdempotencyKey)
 		if err != nil {
 			status := http.StatusConflict
 			code := "CHECKOUT_NO_DISPONIBLE"
@@ -199,6 +245,20 @@ func (s *servidorReservas) checkoutCarrito(c *gin.Context) {
 	if order.Estado == "confirmed" || order.Estado == "rejected" || order.Estado == "reverted" || order.Estado == "approval_needs_recovery" {
 		c.JSON(http.StatusOK, checkoutResponse(order))
 		return
+	}
+	if existente {
+		// Antes de mandar otra vez a Mercado Pago se comprueba si ese checkout ya
+		// tiene un pago: evita cobrar dos veces y concilia retornos perdidos.
+		if verified, lookupErr := s.buscarPagoMP(ctx, order.ID, order.Sena); lookupErr == nil && (verified.Approved || verified.Status == "rejected" || verified.Status == "cancelled") {
+			if err := s.procesarVerificacion(ctx, &order, verified); err != nil {
+				c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"code": "PAGO_NO_PROCESADO", "message": "Mercado Pago registra un pago para esta compra, pero no se pudo confirmar. Actualizá el carrito en unos segundos."}})
+				return
+			}
+			response := checkoutResponse(order)
+			response["checkout"].(gin.H)["pagoEstado"] = verified.Status
+			c.JSON(http.StatusOK, response)
+			return
+		}
 	}
 	preference, err := s.crearPreferenciaMP(ctx, order)
 	if err != nil {
@@ -223,7 +283,7 @@ func (s *servidorReservas) verificarRetornoPago(c *gin.Context) {
 	}
 	decoder := json.NewDecoder(io.LimitReader(c.Request.Body, 1<<20))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || !validCheckoutKey(req.CheckoutID) || !validCheckoutKey(req.PaymentID) {
+	if decoder.Decode(&req) != nil || !validCheckoutKey(req.CheckoutID) || (req.PaymentID != "" && !validCheckoutKey(req.PaymentID)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Retorno de pago inválido"})
 		return
 	}
@@ -245,10 +305,19 @@ func (s *servidorReservas) verificarRetornoPago(c *gin.Context) {
 		return
 	}
 	if order.Estado != "processing" {
-		c.JSON(http.StatusConflict, gin.H{"error": "Este checkout ya no está pendiente"})
+		c.JSON(http.StatusOK, checkoutResponse(order))
 		return
 	}
-	verified, err := s.procesarResultadoPago(ctx, &order, req.PaymentID)
+	verified, err := s.resolverPago(ctx, order, req.PaymentID)
+	if errors.Is(err, errPagoNoEncontrado) {
+		response := checkoutResponse(order)
+		response["checkout"].(gin.H)["pagoEstado"] = "pending"
+		c.JSON(http.StatusOK, response)
+		return
+	}
+	if err == nil {
+		err = s.procesarVerificacion(ctx, &order, verified)
+	}
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "No se pudo comprobar o procesar el pago. Actualizá el estado en unos segundos."})
 		return
@@ -304,6 +373,12 @@ func (s *servidorReservas) procesarResultadoPago(ctx context.Context, order *che
 	if err != nil {
 		return verified, err
 	}
+	return verified, s.procesarVerificacion(ctx, order, verified)
+}
+
+// procesarVerificacion aplica al checkout un pago ya verificado contra Pagos.
+func (s *servidorReservas) procesarVerificacion(ctx context.Context, order *checkoutOperation, verified paymentVerification) error {
+	paymentID := verified.PaymentID
 	order.PagoID = paymentID
 	if verified.Approved {
 		if err := s.confirmarCheckout(ctx, order, paymentID); err != nil {
@@ -323,7 +398,7 @@ func (s *servidorReservas) procesarResultadoPago(ctx context.Context, order *che
 			}
 			order.Estado = status
 			if refundErr != nil {
-				return verified, errors.Join(errors.New("el pago fue aprobado, pero no se confirmó la reserva ni se pudo completar la devolución"), refundErr)
+				return errors.Join(errors.New("el pago fue aprobado, pero no se confirmó la reserva ni se pudo completar la devolución"), refundErr)
 			}
 		}
 	} else if verified.Status == "rejected" || verified.Status == "cancelled" {
@@ -336,10 +411,35 @@ func (s *servidorReservas) procesarResultadoPago(ctx context.Context, order *che
 			_, _ = s.carritos.UpdateMany(ctx, bson.M{"_id": bson.M{"$in": order.ItemIDs}, "clienteId": order.ClienteID, "checkoutId": order.ID}, bson.M{"$unset": bson.M{"checkoutId": ""}})
 		}
 	}
-	return verified, nil
+	return nil
 }
 
-func (s *servidorReservas) prepareCheckout(ctx context.Context, clientID, key string) (checkoutOperation, error) {
+// checkoutEnCurso devuelve el checkout en proceso al que ya pertenecen todas
+// las retenciones del carrito (por ejemplo, si la página se recargó al volver
+// de Mercado Pago y se perdió la clave de idempotencia).
+func (s *servidorReservas) checkoutEnCurso(ctx context.Context, clientID string, holds []bloqueoCarrito) (checkoutOperation, bool) {
+	if len(holds) == 0 || holds[0].CheckoutID == "" {
+		return checkoutOperation{}, false
+	}
+	for _, h := range holds {
+		if h.CheckoutID != holds[0].CheckoutID {
+			return checkoutOperation{}, false
+		}
+	}
+	var order checkoutOperation
+	var err error
+	if s.pg != nil {
+		order, err = s.pg.checkoutPorIDCliente(ctx, holds[0].CheckoutID, clientID)
+	} else {
+		err = s.checkouts.FindOne(ctx, bson.M{"_id": holds[0].CheckoutID, "clienteId": clientID}).Decode(&order)
+	}
+	if err != nil || order.Estado != "processing" || len(order.ItemIDs) != len(holds) {
+		return checkoutOperation{}, false
+	}
+	return order, true
+}
+
+func (s *servidorReservas) prepareCheckout(ctx context.Context, clientID, key string) (checkoutOperation, bool, error) {
 	var prior checkoutOperation
 	var priorErr error
 	if s.pg != nil {
@@ -348,74 +448,80 @@ func (s *servidorReservas) prepareCheckout(ctx context.Context, clientID, key st
 		priorErr = s.checkouts.FindOne(ctx, bson.M{"clienteId": clientID, "idempotencyKey": key}).Decode(&prior)
 	}
 	if err := priorErr; err == nil {
-		return prior, nil
+		return prior, true, nil
 	} else if !errors.Is(err, mongo.ErrNoDocuments) && !sqlNotFound(err) {
-		return checkoutOperation{}, err
+		return checkoutOperation{}, false, err
 	}
 	now := time.Now().UTC()
 	if s.pg != nil {
 		holds, err := s.pg.carritosCheckout(ctx, clientID, "pendiente_pago", now)
 		if err != nil {
-			return checkoutOperation{}, err
+			return checkoutOperation{}, false, err
+		}
+		if order, ok := s.checkoutEnCurso(ctx, clientID, holds); ok {
+			return order, true, nil
 		}
 		order, err := s.prepararCheckoutDesdeRetenciones(ctx, clientID, key, now, holds)
 		if err != nil {
 			// Una solicitud concurrente con la misma clave pudo ganar la carrera y
 			// dejar las retenciones asociadas a su checkout: se devuelve ese resultado.
 			if existing, lookupErr := s.pg.checkoutPorClienteClave(ctx, clientID, key); lookupErr == nil {
-				return existing, nil
+				return existing, true, nil
 			}
 		}
-		return order, err
+		return order, false, err
 	}
 	cur, err := s.carritos.Find(ctx, bson.M{"clienteId": clientID, "estado": "pendiente_pago", "expiraEn": bson.M{"$gt": now}}, options.Find().SetSort(bson.D{{Key: "inicio", Value: 1}}))
 	if err != nil {
-		return checkoutOperation{}, err
+		return checkoutOperation{}, false, err
 	}
 	defer cur.Close(ctx)
 	var holds []bloqueoCarrito
 	if err := cur.All(ctx, &holds); err != nil {
-		return checkoutOperation{}, err
+		return checkoutOperation{}, false, err
 	}
 	if len(holds) == 0 {
-		return checkoutOperation{}, mongo.ErrNoDocuments
+		return checkoutOperation{}, false, mongo.ErrNoDocuments
+	}
+	if order, ok := s.checkoutEnCurso(ctx, clientID, holds); ok {
+		return order, true, nil
 	}
 	id := bson.NewObjectID().Hex()
 	order := checkoutOperation{ID: id, ClienteID: clientID, IdempotencyKey: key, Estado: "processing", CreadoEn: now, ActualizadoEn: now, Items: []checkoutItem{}, ItemIDs: []string{}, TurnoIDs: []string{}}
 	for i := range holds {
 		h := &holds[i]
 		if h.CheckoutID != "" {
-			return checkoutOperation{}, errors.New("un elemento del carrito ya está participando en otra compra")
+			return checkoutOperation{}, false, errors.New("un elemento del carrito ya está participando en otra compra")
 		}
 		if !h.ExpiraEn.After(now) || !h.Inicio.After(now) {
-			return checkoutOperation{}, errors.New("un horario venció; actualizá el carrito. Los demás horarios retenidos siguen disponibles")
+			return checkoutOperation{}, false, errors.New("un horario venció; actualizá el carrito. Los demás horarios retenidos siguen disponibles")
 		}
 		t, _, err := s.obtenerTratamiento(ctx, h.TratamientoID)
 		if err != nil || !tratamientoCompatible(t, h.ProfesionalID) || t.Moneda != "" && t.Moneda != "ARS" || t.Precio <= 0 {
-			return checkoutOperation{}, errors.New("un tratamiento dejó de estar disponible o su precio no es válido")
+			return checkoutOperation{}, false, errors.New("un tratamiento dejó de estar disponible o su precio no es válido")
 		}
 		if err := s.profesionalCompatible(ctx, h.ProfesionalID, t.ID); err != nil {
-			return checkoutOperation{}, errors.New("un profesional dejó de estar activo o habilitado para este tratamiento")
+			return checkoutOperation{}, false, errors.New("un profesional dejó de estar activo o habilitado para este tratamiento")
 		}
 		if t.DuracionMinutos <= 0 || !h.Inicio.Add(time.Duration(t.DuracionMinutos)*time.Minute).Equal(h.Fin) {
-			return checkoutOperation{}, errors.New("la duración o el horario de un tratamiento cambió; volvé a seleccionarlo")
+			return checkoutOperation{}, false, errors.New("la duración o el horario de un tratamiento cambió; volvé a seleccionarlo")
 		}
 		locks, lockErr := s.bloqueos.CountDocuments(ctx, bson.M{"turnoId": h.ID, "expiraEn": bson.M{"$gt": now}})
 		expected := int(h.Fin.Sub(h.Inicio) / time.Minute)
 		if lockErr != nil || locks < int64(expected) {
-			return checkoutOperation{}, errors.New("un horario ya no conserva todas sus retenciones; actualizá el carrito")
+			return checkoutOperation{}, false, errors.New("un horario ya no conserva todas sus retenciones; actualizá el carrito")
 		}
 		h.Precio, h.PrecioFinal, h.DescuentoBeneficio = t.Precio, t.Precio, 0
 		if h.BeneficioCanjeID != "" {
 			benefit, benefitErr := s.reservarBeneficio(ctx, h.BeneficioCanjeID, clientID, h.ID, h.TratamientoID, t.Precio)
 			if benefitErr != nil {
-				return checkoutOperation{}, errors.New("un beneficio ya no está disponible; quitá ese elemento o actualizá el carrito")
+				return checkoutOperation{}, false, errors.New("un beneficio ya no está disponible; quitá ese elemento o actualizá el carrito")
 			}
 			h.DescuentoBeneficio, h.PrecioFinal = benefit.Descuento, benefit.PrecioFinal
 		}
 		h.Sena = importeSena(h.PrecioFinal)
 		if _, err := s.carritos.UpdateOne(ctx, bson.M{"_id": h.ID, "clienteId": clientID, "estado": "pendiente_pago", "expiraEn": bson.M{"$gt": now}}, bson.M{"$set": bson.M{"precio": h.Precio, "precioFinal": h.PrecioFinal, "descuentoBeneficio": h.DescuentoBeneficio, "sena": h.Sena}}); err != nil {
-			return checkoutOperation{}, err
+			return checkoutOperation{}, false, err
 		}
 		turnID := bson.NewObjectID().Hex()
 		order.Items = append(order.Items, checkoutItem{HoldID: h.ID, TurnID: turnID, TratamientoID: h.TratamientoID, ProfesionalID: h.ProfesionalID, Inicio: h.Inicio, Fin: h.Fin, Precio: h.Precio, Descuento: h.DescuentoBeneficio, PrecioFinal: h.PrecioFinal, Sena: h.Sena, BeneficioCanjeID: h.BeneficioCanjeID})
@@ -428,7 +534,7 @@ func (s *servidorReservas) prepareCheckout(ctx context.Context, clientID, key st
 	}
 	session, err := s.mongo.StartSession()
 	if err != nil {
-		return checkoutOperation{}, err
+		return checkoutOperation{}, false, err
 	}
 	defer session.EndSession(ctx)
 	_, err = session.WithTransaction(ctx, func(tx context.Context) (any, error) {
@@ -449,11 +555,11 @@ func (s *servidorReservas) prepareCheckout(ctx context.Context, clientID, key st
 	if err != nil {
 		var existing checkoutOperation
 		if s.checkouts.FindOne(ctx, bson.M{"clienteId": clientID, "idempotencyKey": key}).Decode(&existing) == nil {
-			return existing, nil
+			return existing, true, nil
 		}
-		return checkoutOperation{}, err
+		return checkoutOperation{}, false, err
 	}
-	return order, nil
+	return order, false, nil
 }
 
 func (s *servidorReservas) prepararCheckoutDesdeRetenciones(ctx context.Context, clientID, key string, now time.Time, holds []bloqueoCarrito) (checkoutOperation, error) {

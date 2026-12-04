@@ -100,3 +100,22 @@ func TestSaludInformaProveedor(t *testing.T) {
 		t.Fatalf("con token el proveedor es mercadopago: %s", rec.Body.String())
 	}
 }
+
+func TestElegirPagoCheckoutPriorizaAprobadoCoincidente(t *testing.T) {
+	req := lookupRequest{Amount: 900, Currency: "ARS", Reference: "chk"}
+	pagos := []mpPayment{
+		{ID: json.RawMessage(`10`), Status: "approved", ExternalReference: "otro", TransactionAmount: 900, CurrencyID: "ARS"},
+		{ID: json.RawMessage(`11`), Status: "approved", ExternalReference: "chk", TransactionAmount: 899, CurrencyID: "ARS"},
+		{ID: json.RawMessage(`12`), Status: "rejected", ExternalReference: "chk", TransactionAmount: 900, CurrencyID: "ARS"},
+		{ID: json.RawMessage(`13`), Status: "approved", ExternalReference: "chk", TransactionAmount: 900, CurrencyID: "ARS"},
+	}
+	if item, ok := elegirPagoCheckout(pagos, req); !ok || mpPaymentID(item) != "13" {
+		t.Fatalf("debe elegir el aprobado coincidente, obtuvo %v %v", mpPaymentID(item), ok)
+	}
+	if item, ok := elegirPagoCheckout(pagos[:3], req); !ok || mpPaymentID(item) != "12" {
+		t.Fatalf("sin aprobado debe informar el más reciente coincidente, obtuvo %v %v", mpPaymentID(item), ok)
+	}
+	if _, ok := elegirPagoCheckout(pagos[:2], req); ok {
+		t.Fatal("no debe aceptar pagos de otro checkout o importe")
+	}
+}
