@@ -866,3 +866,4 @@ body[data-page="profesionales"] .professionals-grid{
  body[data-page="profesionales"] .professional-intro:after{right:-120px;top:65%;width:250px;height:250px}
  body[data-page="profesionales"] .professional-intro h2{font-size:clamp(2.8rem,12vw,4rem)}
 }
+.text-link:disabled,.text-button:disabled{opacity:.45;cursor:not-allowed;text-decoration:none}
