@@ -39,10 +39,12 @@ def main():
         page.add_init_script("sessionStorage.setItem('melt.session', 'sesion-ficticia')")
         page.clock.install(time=datetime(2026, 11, 23, 13, 59, tzinfo=timezone.utc))
         page.goto("http://melt.test/#/cuenta")
-        button = page.get_by_role("button", name="Marcar no asistió")
+        button = page.locator("button.professional-no-show")
         expect(button).to_be_disabled()
+        expect(button).to_have_text("No asistió (disponible al finalizar)")
         page.clock.fast_forward(61000)
         expect(button).to_be_enabled()
+        expect(button).to_have_text("Marcar no asistió")
         page.once("dialog", lambda dialog: dialog.dismiss())
         button.click()
         assert not writes
