@@ -527,8 +527,8 @@ func (p *postgresStore) limpiarCheckoutCarritos(ctx context.Context, itemIDs []s
 	return nil
 }
 
-func (p *postgresStore) marcarCheckoutResultado(ctx context.Context, id, estado, pagoID string, actualizado any) error {
-	_, err := p.runner(ctx).ExecContext(ctx, `update checkouts set estado=$2,pago_id=nullif($3,''),actualizado_en=$4 where id=$1 and estado='processing'`, id, estado, pagoID, actualizado)
+func (p *postgresStore) marcarCheckoutResultado(ctx context.Context, id, estado, pagoID string, actualizado any, detalle string) error {
+	_, err := p.runner(ctx).ExecContext(ctx, `update checkouts set estado=$2,pago_id=nullif($3,''),actualizado_en=$4,resultado=resultado || jsonb_build_object('errorConfirmacion', $5::text) where id=$1 and estado='processing'`, id, estado, pagoID, actualizado, detalle)
 	return err
 }
 

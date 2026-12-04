@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"strings"
@@ -382,6 +383,7 @@ func (s *servidorReservas) procesarVerificacion(ctx context.Context, order *chec
 	order.PagoID = paymentID
 	if verified.Approved {
 		if err := s.confirmarCheckout(ctx, order, paymentID); err != nil {
+			slog.WarnContext(ctx, "checkout_no_confirmado", "checkout_id", order.ID, "pago_id", paymentID, "error", err.Error())
 			refundErr := s.devolverSena(ctx, paymentID, order.Sena, "refund-checkout-"+order.ID, "checkout_no_confirmado")
 			status := "reverted"
 			if refundErr != nil {
@@ -392,7 +394,7 @@ func (s *servidorReservas) procesarVerificacion(ctx context.Context, order *chec
 				_, _ = s.carritos.UpdateMany(context.Background(), bson.M{"_id": bson.M{"$in": order.ItemIDs}, "clienteId": order.ClienteID, "checkoutId": order.ID, "estado": "pendiente_pago"}, bson.M{"$unset": bson.M{"checkoutId": ""}})
 			}
 			if s.pg != nil {
-				_ = s.pg.marcarCheckoutResultado(context.Background(), order.ID, status, paymentID, time.Now().UTC())
+				_ = s.pg.marcarCheckoutResultado(context.Background(), order.ID, status, paymentID, time.Now().UTC(), safeError(errors.Join(err, refundErr)))
 			} else {
 				_, _ = s.checkouts.UpdateOne(context.Background(), bson.M{"_id": order.ID, "estado": "processing"}, bson.M{"$set": bson.M{"estado": status, "pagoId": paymentID, "actualizadoEn": time.Now().UTC(), "errorConfirmacion": safeError(errors.Join(err, refundErr))}})
 			}
