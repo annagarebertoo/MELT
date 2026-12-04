@@ -234,13 +234,13 @@ func (p *postgresStore) turnoForUpdate(ctx context.Context, id string) (turno, e
 
 func (p *postgresStore) turnoSuperpuesto(ctx context.Context, profesionalID string, inicio, fin any) (turno, error) {
 	return decodeSQLJSON[turno](p.runner(ctx).QueryRowContext(ctx, turnoJSON+`
-		where profesional_id=$1 and estado='confirmado' and inicio<$3 and fin>$2 limit 1) x`, profesionalID, inicio, fin))
+		where profesional_id=$1 and estado in ('confirmado','pendiente','completado') and inicio<$3 and fin>$2 limit 1) x`, profesionalID, inicio, fin))
 }
 
 func (p *postgresStore) contarTurnosSuperpuestos(ctx context.Context, profesionalID string, inicio, fin any) (int64, error) {
 	var count int64
 	err := p.runner(ctx).QueryRowContext(ctx, `select count(*) from turnos
-		where profesional_id=$1 and estado='confirmado' and inicio<$3 and fin>$2`, profesionalID, inicio, fin).Scan(&count)
+		where profesional_id=$1 and estado in ('confirmado','pendiente','completado') and inicio<$3 and fin>$2`, profesionalID, inicio, fin).Scan(&count)
 	return count, err
 }
 
