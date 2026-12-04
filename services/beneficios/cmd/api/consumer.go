@@ -171,7 +171,7 @@ func (w *consumidorPrograma) handle(ctx context.Context, ch *amqp091.Channel, de
 	if event.Tipo == "" {
 		event.Tipo = delivery.Type
 	}
-	processCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	processCtx, cancel := context.WithTimeout(ctx, plazo(6*time.Second))
 	err := w.process(processCtx, event)
 	cancel()
 	telMetricas.observar("melt_beneficios_evento_procesamiento_segundos", "Duración del procesamiento de un evento de dominio.", time.Since(inicio).Seconds(), "tipo", event.Tipo)
@@ -312,7 +312,7 @@ func (a *almacenMongo) cambiarEstadoFallido(ctx context.Context, id, desde, haci
 // acumulaba oyentes sobre el mismo canal y, al tercer publish, el despachador
 // de amqp091 quedaba bloqueado y el consumidor dejaba de procesar mensajes.
 func publishConfirmed(ch *amqp091.Channel, exchange, key, typ, messageID string, body []byte, headers amqp091.Table) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(4*time.Second))
 	defer cancel()
 	confirmation, err := ch.PublishWithDeferredConfirmWithContext(ctx, exchange, key, false, false, amqp091.Publishing{ContentType: "application/json", DeliveryMode: amqp091.Persistent, Type: typ, MessageId: messageID, Headers: headers, Timestamp: time.Now().UTC(), Body: body})
 	if err != nil {

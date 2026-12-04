@@ -137,7 +137,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
     volumes:
-      - ./infra/grafana/provisioning/datasources/prometheus.s2-local.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./infra/grafana/s2/prometheus.s2-local.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
       - ./infra/grafana/provisioning/dashboards/melt.yml:/etc/grafana/provisioning/dashboards/melt.yml:ro
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:

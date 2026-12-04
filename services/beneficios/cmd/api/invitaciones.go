@@ -126,7 +126,7 @@ func (s *Servidor) acreditarPorEmail(c *gin.Context, r entradaAcreditacion) {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "Flujo por email no disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	// La consulta de idempotencia precede a Auth y no cambia el destinatario.
 	op, err := a.obtenerOperacion(ctx, r.SolicitudID)
@@ -296,7 +296,7 @@ func (s *Servidor) consultarInvitacion(c *gin.Context) {
 		errorJSON(c, 400, "DATOS_INVALIDOS", "Enviá el token de invitación.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 	defer cancel()
 	op, err := s.operacionToken(ctx, req.Token)
 	if err != nil {
@@ -329,7 +329,7 @@ func (s *Servidor) verificarInvitacionInterna(c *gin.Context) {
 		errorJSON(c, 400, "DATOS_INVALIDOS", "Solicitud inválida.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 	defer cancel()
 	op, e := s.operacionToken(ctx, req.Token)
 	if e != nil {
@@ -368,7 +368,7 @@ func (s *Servidor) confirmarInvitacionInterna(c *gin.Context) {
 		errorInvitacionJSON(c, errors.New("servicio no disponible"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	email, e := normalizarEmail(req.Email)
 	if e != nil {
@@ -405,7 +405,7 @@ func (s *Servidor) confirmarInvitacionPublica(c *gin.Context) {
 		errorJSON(c, 400, "DATOS_INVALIDOS", "Enviá el token de invitación.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	op, e := s.operacionToken(ctx, req.Token)
 	if e != nil {
@@ -462,7 +462,7 @@ func errorInvitacionJSON(c *gin.Context, e error) {
 	}
 }
 func resolverEmailAuth(base, clave string) func(context.Context, string) (string, error) {
-	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, email string) (string, error) {
 		if base == "" || clave == "" {
 			return "", errAuthNoConfigurado
@@ -575,7 +575,7 @@ func (a *almacenMongo) confirmarPendiente(ctx context.Context, id, user, email s
 }
 
 func verificadorEmailAuth(base, clave string) func(context.Context, string, string) error {
-	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, id, email string) error {
 		if base == "" || clave == "" {
 			return errAuthNoConfigurado

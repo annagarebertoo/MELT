@@ -259,7 +259,7 @@ func (s *Servidor) mutate(c *gin.Context, change func(context.Context) error) bo
 		catalogError(c, 503, "CATALOGO_NO_DISPONIBLE", "El catálogo no está disponible temporalmente.")
 		return false
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(10*time.Second))
 	defer cancel()
 	session, err := s.coleccion.Database().Client().StartSession()
 	if err == nil {
@@ -422,7 +422,7 @@ type profesionalAdministrativo struct {
 }
 
 func (s *Servidor) listarProfesionalesAdmin(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	cur, err := s.profesionales.Find(ctx, bson.M{"activo": true}, options.Find().SetSort(bson.D{{Key: "nombre", Value: 1}, {Key: "id", Value: 1}}))
 	if err != nil {
@@ -458,7 +458,7 @@ func (s *Servidor) verificarCuentaProfesional(ctx context.Context, authUserID st
 		return fail(http.StatusServiceUnavailable, "AUTH_NO_DISPONIBLE", "No se pudo validar la cuenta profesional.")
 	}
 	req.Header.Set("X-Melt-Internal-Key", s.internalKey)
-	resp, err := (&http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	resp, err := (&http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return fail(http.StatusServiceUnavailable, "AUTH_NO_DISPONIBLE", "No se pudo validar la cuenta profesional.")
 	}
@@ -507,7 +507,7 @@ func (s *Servidor) vincularCuentaProfesional(c *gin.Context) {
 			catalogError(c, http.StatusBadRequest, "DATOS_INVALIDOS", "El ID de cuenta no es válido.")
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 		err := s.verificarCuentaProfesional(ctx, authUserID)
 		cancel()
 		if err != nil {
@@ -549,7 +549,7 @@ func (s *Servidor) resolverPerfilProfesional(c *gin.Context) {
 		catalogError(c, http.StatusBadRequest, "DATOS_INVALIDOS", "El ID de cuenta no es válido.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	var p Profesional
 	err := s.profesionales.FindOne(ctx, bson.M{"authUserId": authUserID, "activo": true}).Decode(&p)
@@ -611,7 +611,7 @@ func (s *Servidor) obtenerProfesional(c *gin.Context) {
 		catalogError(c, 503, "CATALOGO_NO_DISPONIBLE", "Profesionales no disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	var item Profesional
 	if err := existing(ctx, s.profesionales, bson.M{"id": id, "activo": true}, &item, "PROFESIONAL"); err != nil {
@@ -699,7 +699,7 @@ func (s *Servidor) obtenerCategoria(c *gin.Context) {
 		catalogError(c, 503, "CATALOGO_NO_DISPONIBLE", "Categorías no disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	var item Categoria
 	if err := existing(ctx, s.categorias, bson.M{"id": id, "eliminada": bson.M{"$ne": true}}, &item, "CATEGORIA"); err != nil {
@@ -713,7 +713,7 @@ func (s *Servidor) listarCategorias(c *gin.Context) {
 		catalogError(c, 503, "CATALOGO_NO_DISPONIBLE", "Categorías no disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	cur, err := s.categorias.Find(ctx, bson.M{"eliminada": bson.M{"$ne": true}}, options.Find().SetSort(bson.D{{Key: "nombre", Value: 1}, {Key: "id", Value: 1}}))
 	if err != nil {

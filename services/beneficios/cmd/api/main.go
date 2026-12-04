@@ -96,7 +96,7 @@ func main() {
 	if uri == "" {
 		log.Fatal("BENEFICIOS_DATABASE_URL es obligatoria")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(15*time.Second))
 	defer cancel()
 	database, err := sql.Open("pgx", uri)
 	if err != nil {
@@ -104,7 +104,7 @@ func main() {
 	}
 	defer database.Close()
 	database.SetMaxOpenConns(5)
-	database.SetMaxIdleConns(2)
+	database.SetMaxIdleConns(5)
 	database.SetConnMaxLifetime(30 * time.Minute)
 	if err = database.PingContext(ctx); err != nil {
 		log.Fatal("no se pudo conectar con PostgreSQL")
@@ -179,7 +179,7 @@ func crearRouter(s *Servidor) *gin.Engine {
 	r.Use(telMiddleware(), gin.Recovery())
 	r.GET("/metrics", telMetricasGin)
 	r.GET("/health", func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(2*time.Second))
 		defer cancel()
 		if s == nil || (s.database != nil && s.database.PingContext(ctx) != nil) || (s.database == nil && (s.cliente == nil || s.cliente.Ping(ctx, nil) != nil)) {
 			c.JSON(503, gin.H{"estado": "degradado"})
@@ -236,7 +236,7 @@ func (s *Servidor) acreditarPuntos(c *gin.Context) {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "Servicio no disponible.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	// Resolver antes de consultar Auth permite recuperar una confirmación aun
 	// si Auth está caído, y garantiza conflicto por ID global con cualquier payload.
@@ -284,7 +284,7 @@ func (s *Servidor) misPuntos(c *gin.Context) {
 		errorJSON(c, 503, "BENEFICIOS_NO_DISPONIBLE", "No se pudo consultar el saldo.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	saldo, movimientos, err := s.almacen.consultar(ctx, c.GetString("authUserID"))
 	if err != nil {
@@ -294,7 +294,7 @@ func (s *Servidor) misPuntos(c *gin.Context) {
 	c.JSON(200, gin.H{"usuarioId": c.GetString("authUserID"), "saldoPuntos": saldo, "movimientos": movimientos})
 }
 func verificadorAuth(base, clave string) func(context.Context, string) error {
-	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return func(ctx context.Context, id string) error {
 		if base == "" || clave == "" {
 			return errAuthNoConfigurado

@@ -93,7 +93,7 @@ func main() {
 	if uri == "" {
 		log.Fatal("MONGODB_URI es obligatorio; configurar el clúster compartido de MongoDB Atlas")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), plazo(10*time.Second))
 	defer cancel()
 	client, err := mongo.Connect(options.Client().ApplyURI(uri))
 	if err != nil {
@@ -150,7 +150,7 @@ func (s *authServer) router() *gin.Engine {
 	r.Use(telMiddleware(), gin.Recovery())
 	r.GET("/metrics", telMetricasGin)
 	r.GET("/health", func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(2*time.Second))
 		defer cancel()
 		if s == nil || s.client == nil || s.client.Ping(ctx, nil) != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"servicio": "auth", "estado": "degradado"})
@@ -180,7 +180,7 @@ type cambiarRolRequest struct {
 }
 
 func (s *authServer) listarUsuarios(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	cur, err := s.users.Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 0, "id": 1, "nombre": 1, "email": 1, "roles": 1, "activo": 1, "creadoEn": 1, "emailVerificado": 1}).SetSort(bson.D{{Key: "creadoEn", Value: -1}, {Key: "email", Value: 1}}))
 	if err != nil {
@@ -217,7 +217,7 @@ func (s *authServer) cambiarRolUsuario(c *gin.Context) {
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(8*time.Second))
 	defer cancel()
 	var objetivo Usuario
 	if err := s.users.FindOne(ctx, bson.M{"id": id}).Decode(&objetivo); err != nil {
@@ -317,7 +317,7 @@ func (s *authServer) cuentaTienePerfilVinculado(ctx context.Context, id string) 
 		return false, err
 	}
 	req.Header.Set("X-Melt-Internal-Key", s.claveInterna)
-	resp, err := (&http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	resp, err := (&http.Client{Timeout: plazo(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return false, err
 	}
@@ -332,7 +332,7 @@ func (s *authServer) cuentaTienePerfilVinculado(ctx context.Context, id string) 
 }
 
 func (s *authServer) listarCuentasProfesionales(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(4*time.Second))
 	defer cancel()
 	cur, err := s.users.Find(ctx, bson.M{"activo": true, "roles": "profesional"}, options.Find().SetProjection(bson.M{"_id": 0, "id": 1, "nombre": 1, "email": 1}).SetSort(bson.D{{Key: "nombre", Value: 1}, {Key: "id", Value: 1}}))
 	if err != nil {
@@ -462,7 +462,7 @@ func (s *authServer) nuevoUsuario(c *gin.Context, nombre, email, password string
 		usuario.AcreditacionPendiente = invitacion[0]
 		usuario.EmailVerificado = true
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	if _, err := s.users.InsertOne(ctx, usuario); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
@@ -481,7 +481,7 @@ func (s *authServer) login(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "DATOS_INVALIDOS", "message": "Ingresá un email válido y la contraseña."}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	var usuario Usuario
 	err := s.users.FindOne(ctx, bson.D{{Key: "email", Value: strings.ToLower(strings.TrimSpace(req.Email))}}).Decode(&usuario)
@@ -573,7 +573,7 @@ func (s *authServer) requiereRol(roles ...string) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "TOKEN_INVALIDO", "message": "La sesión venció o el token no es válido."}})
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 		defer cancel()
 		var usuario Usuario
 		if err := s.users.FindOne(ctx, bson.D{{Key: "id", Value: cl.Subject}}).Decode(&usuario); err != nil || !usuario.Activo {
@@ -606,7 +606,7 @@ func (s *authServer) verificarSesion(c *gin.Context) {
 		c.Status(http.StatusUnauthorized)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 	defer cancel()
 	var usuario Usuario
 	if err := s.users.FindOne(ctx, bson.D{{Key: "id", Value: cl.Subject}}).Decode(&usuario); err != nil || !usuario.Activo {
@@ -633,7 +633,7 @@ func (s *authServer) me(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "token inválido"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(5*time.Second))
 	defer cancel()
 	var usuario Usuario
 	if err := s.users.FindOne(ctx, bson.D{{Key: "id", Value: tokenClaims.Subject}}).Decode(&usuario); err != nil || !usuario.Activo {
@@ -687,7 +687,7 @@ func (s *authServer) usuarioInterno(c *gin.Context) {
 		c.Status(http.StatusUnauthorized)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), plazo(3*time.Second))
 	defer cancel()
 	var usuario Usuario
 	err := s.users.FindOne(ctx, bson.M{"id": c.Param("id"), "activo": true}, options.FindOne().SetProjection(bson.M{"_id": 0, "id": 1, "roles": 1, "nombre": 1})).Decode(&usuario)

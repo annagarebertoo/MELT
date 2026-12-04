@@ -90,7 +90,7 @@ func proximaEsperaOutbox(actual time.Duration, publicado bool, err error) time.D
 // Devuelve false sin error cuando no hay pendientes.
 func (s *servidorReservas) publicarSiguienteEvento(ctx context.Context) (bool, error) {
 	var item eventoOutbox
-	findCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	findCtx, cancel := context.WithTimeout(ctx, plazo(3*time.Second))
 	var err error
 	if s.pg != nil {
 		item, err = s.pg.eventoPendiente(findCtx)
@@ -117,7 +117,7 @@ func (s *servidorReservas) publicarSiguienteEvento(ctx context.Context) (bool, e
 	defer span.End()
 	cabeceras := amqp091.Table{}
 	telInyectarCabeceras(spanCtx, cabeceras)
-	publishCtx, stop := context.WithTimeout(spanCtx, 5*time.Second)
+	publishCtx, stop := context.WithTimeout(spanCtx, plazo(5*time.Second))
 	conn, err := amqp091.DialConfig(s.rabbitURL, amqp091.Config{Heartbeat: 10 * time.Second, Locale: "en_US"})
 	if err == nil {
 		var ch *amqp091.Channel
@@ -150,13 +150,13 @@ func (s *servidorReservas) publicarSiguienteEvento(ctx context.Context) (bool, e
 		span.SetStatus(codes.Error, "publicación fallida")
 		telMetricas.contar("melt_reservas_outbox_publicaciones_total", "Eventos del outbox enviados a RabbitMQ por tipo y resultado.", 1, "tipo", item.Tipo, "resultado", "fallido")
 		if s.pg != nil {
-			failCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			failCtx, cancel := context.WithTimeout(ctx, plazo(3*time.Second))
 			_ = s.pg.registrarFalloEvento(failCtx, item.ID, err.Error())
 			cancel()
 		}
 		return false, fmt.Errorf("reservas_outbox_publish_failed event=%s: %w", item.ID, err)
 	}
-	markCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	markCtx, cancel := context.WithTimeout(ctx, plazo(3*time.Second))
 	if s.pg != nil {
 		err = s.pg.publicarEvento(markCtx, item.ID, time.Now().UTC())
 	} else {
