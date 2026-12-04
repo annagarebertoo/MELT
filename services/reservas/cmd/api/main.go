@@ -744,13 +744,26 @@ func (s *servidorReservas) disponibilidad(c *gin.Context) {
 	if tieneRol(u, "cliente") {
 		clienteID = u.ID
 	}
+	estaOcupado := func(inicio, fin time.Time) (bool, error) {
+		return s.horarioOcupado(ctx, prof, clienteID, tratamiento.CategoriaID, inicio, fin)
+	}
+	if s.pg != nil && len(bloques) > 0 {
+		// Una consulta por intervalo es inviable contra PostgreSQL remoto: precargar el día.
+		desde, hasta := rangoBloques(base, bloques)
+		dia, diaErr := s.precargarOcupacionDia(ctx, prof, clienteID, tratamiento.CategoriaID, desde, hasta)
+		if diaErr != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo consultar disponibilidad"})
+			return
+		}
+		estaOcupado = dia.ocupado
+	}
 	for _, bloque := range bloques {
 		startMin, _ := parseHora(bloque.Inicio)
 		endMin, _ := parseHora(bloque.Fin)
 		for m := primerIntervaloDe15Minutos(startMin); m+dur <= endMin; m += 15 {
 			start := base.Add(time.Duration(m) * time.Minute)
 			end := start.Add(time.Duration(dur) * time.Minute)
-			ocupado, busyErr := s.horarioOcupado(ctx, prof, clienteID, tratamiento.CategoriaID, start, end)
+			ocupado, busyErr := estaOcupado(start, end)
 			if busyErr != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no se pudo consultar disponibilidad"})
 				return

@@ -464,6 +464,42 @@ func (p *postgresStore) bloqueosCategoriaClienteRango(ctx context.Context, clien
 	return count, err
 }
 
+// Variantes por rango de las consultas anteriores: devuelven las filas en vez de
+// contarlas, para que /disponibilidad precargue un día entero en pocas consultas.
+
+func (p *postgresStore) turnosProfesionalEnRango(ctx context.Context, profesionalID string, inicio, fin any) ([]turno, error) {
+	rows, err := p.runner(ctx).QueryContext(ctx, turnoJSON+` where profesional_id=$1 and estado='confirmado' and inicio<$3 and fin>$2) x`, profesionalID, inicio, fin)
+	if err != nil {
+		return nil, err
+	}
+	return decodeSQLRows[turno](rows)
+}
+
+func (p *postgresStore) minutosBloqueadosProfesional(ctx context.Context, profesionalID string, desde, hasta int64, ahora any) ([]int64, error) {
+	return p.minutosBloqueados(ctx, `select minuto from bloqueos_turnos where profesional_id=$1 and minuto >= $2 and minuto < $3 and (expira_en is null or expira_en>$4)`, profesionalID, desde, hasta, ahora)
+}
+
+func (p *postgresStore) minutosBloqueadosClienteCategoria(ctx context.Context, clienteID, categoriaID string, desde, hasta int64, ahora any) ([]int64, error) {
+	return p.minutosBloqueados(ctx, `select minuto from bloqueos_turnos where cliente_id=$1 and categoria_id=$2 and minuto >= $3 and minuto < $4 and (expira_en is null or expira_en>$5)`, clienteID, categoriaID, desde, hasta, ahora)
+}
+
+func (p *postgresStore) minutosBloqueados(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := p.runner(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var minutos []int64
+	for rows.Next() {
+		var minuto int64
+		if err := rows.Scan(&minuto); err != nil {
+			return nil, err
+		}
+		minutos = append(minutos, minuto)
+	}
+	return minutos, rows.Err()
+}
+
 func (p *postgresStore) carritosCategoriaClienteEnRango(ctx context.Context, clienteID, categoriaID string, inicio, fin, ahora any) ([]bloqueoCarrito, error) {
 	rows, err := p.runner(ctx).QueryContext(ctx, carritoJSON+` where cliente_id=$1 and categoria_id=$2 and estado='pendiente_pago' and expira_en>$3 and inicio<$5 and fin>$4) x`, clienteID, categoriaID, ahora, inicio, fin)
 	if err != nil {
