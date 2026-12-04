@@ -125,6 +125,7 @@ func (s *server) handler() http.Handler {
 	})
 	mux.Handle("POST /payments/preferences", s.internal(http.HandlerFunc(s.createPreference)))
 	mux.Handle("POST /payments/verify", s.internal(http.HandlerFunc(s.verifyMercadoPago)))
+	mux.Handle("POST /payments/lookup", s.internal(http.HandlerFunc(s.lookupMercadoPago)))
 	mux.HandleFunc("POST /webhooks/mercadopago", s.mercadoPagoWebhook)
 	mux.Handle("GET /payments/{id}", s.internal(http.HandlerFunc(s.getPayment)))
 	mux.Handle("POST /payments/refunds", s.internal(http.HandlerFunc(s.refund)))
@@ -369,6 +370,61 @@ func (s *server) verifyMercadoPago(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = s.payments.UpdateOne(ctx, bson.M{"checkoutId": req.Reference}, bson.M{"$set": bson.M{"providerPaymentId": providerID, "estado": item.Status}})
 	writeJSON(w, http.StatusOK, map[string]any{"checkoutId": item.ExternalReference, "pagoId": providerID, "estado": item.Status, "aprobado": item.Status == "approved", "importe": item.TransactionAmount, "moneda": item.CurrencyID})
+}
+
+type lookupRequest struct {
+	Amount    float64 `json:"importe"`
+	Currency  string  `json:"moneda"`
+	Reference string  `json:"referencia"`
+}
+
+// lookupMercadoPago busca en Mercado Pago el pago de un checkout por su
+// external_reference. Sirve cuando el navegador vuelve sin un ID de pago
+// utilizable (o no vuelve) y el Webhook no llegó: Reservas puede conciliar el
+// checkout igual. Prioriza un pago aprobado; si no hay, informa el más reciente.
+func (s *server) lookupMercadoPago(w http.ResponseWriter, r *http.Request) {
+	var req lookupRequest
+	if decodeJSON(r, &req) != nil || s.accessToken == "" || !validAmount(req.Amount) || req.Currency != "ARS" || !validID(req.Reference) {
+		writeError(w, http.StatusBadRequest, "Solicitud de búsqueda inválida")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	var found struct {
+		Results []mpPayment `json:"results"`
+	}
+	query := url.Values{"external_reference": {req.Reference}, "sort": {"date_created"}, "criteria": {"desc"}, "limit": {"30"}}
+	if err := s.mpRequest(ctx, http.MethodGet, "/v1/payments/search?"+query.Encode(), nil, &found); err != nil {
+		writeError(w, http.StatusBadGateway, "No se pudo buscar el pago en Mercado Pago")
+		return
+	}
+	item, ok := elegirPagoCheckout(found.Results, req)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"checkoutId": req.Reference, "estado": "not_found", "aprobado": false})
+		return
+	}
+	providerID := mpPaymentID(item)
+	_, _ = s.payments.UpdateOne(ctx, bson.M{"checkoutId": req.Reference}, bson.M{"$set": bson.M{"providerPaymentId": providerID, "estado": item.Status}})
+	writeJSON(w, http.StatusOK, map[string]any{"checkoutId": item.ExternalReference, "pagoId": providerID, "estado": item.Status, "aprobado": item.Status == "approved", "importe": item.TransactionAmount, "moneda": item.CurrencyID})
+}
+
+// elegirPagoCheckout descarta pagos de otro checkout, importe o moneda y
+// devuelve el aprobado si existe; si no, el primero (el más reciente).
+func elegirPagoCheckout(results []mpPayment, req lookupRequest) (mpPayment, bool) {
+	var first mpPayment
+	hasFirst := false
+	for _, item := range results {
+		if mpPaymentID(item) == "" || item.ExternalReference != req.Reference || item.CurrencyID != req.Currency || math.Abs(item.TransactionAmount-req.Amount) >= 0.009 {
+			continue
+		}
+		if item.Status == "approved" {
+			return item, true
+		}
+		if !hasFirst {
+			first, hasFirst = item, true
+		}
+	}
+	return first, hasFirst
 }
 
 func (s *server) verificarOrder(w http.ResponseWriter, ctx context.Context, req verifyRequest) {

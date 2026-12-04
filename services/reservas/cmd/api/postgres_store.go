@@ -234,13 +234,13 @@ func (p *postgresStore) turnoForUpdate(ctx context.Context, id string) (turno, e
 
 func (p *postgresStore) turnoSuperpuesto(ctx context.Context, profesionalID string, inicio, fin any) (turno, error) {
 	return decodeSQLJSON[turno](p.runner(ctx).QueryRowContext(ctx, turnoJSON+`
-		where profesional_id=$1 and estado='confirmado' and inicio<$3 and fin>$2 limit 1) x`, profesionalID, inicio, fin))
+		where profesional_id=$1 and estado in ('confirmado','pendiente','completado') and inicio<$3 and fin>$2 limit 1) x`, profesionalID, inicio, fin))
 }
 
 func (p *postgresStore) contarTurnosSuperpuestos(ctx context.Context, profesionalID string, inicio, fin any) (int64, error) {
 	var count int64
 	err := p.runner(ctx).QueryRowContext(ctx, `select count(*) from turnos
-		where profesional_id=$1 and estado='confirmado' and inicio<$3 and fin>$2`, profesionalID, inicio, fin).Scan(&count)
+		where profesional_id=$1 and estado in ('confirmado','pendiente','completado') and inicio<$3 and fin>$2`, profesionalID, inicio, fin).Scan(&count)
 	return count, err
 }
 
@@ -527,8 +527,8 @@ func (p *postgresStore) limpiarCheckoutCarritos(ctx context.Context, itemIDs []s
 	return nil
 }
 
-func (p *postgresStore) marcarCheckoutResultado(ctx context.Context, id, estado, pagoID string, actualizado any) error {
-	_, err := p.runner(ctx).ExecContext(ctx, `update checkouts set estado=$2,pago_id=nullif($3,''),actualizado_en=$4 where id=$1 and estado='processing'`, id, estado, pagoID, actualizado)
+func (p *postgresStore) marcarCheckoutResultado(ctx context.Context, id, estado, pagoID string, actualizado any, detalle string) error {
+	_, err := p.runner(ctx).ExecContext(ctx, `update checkouts set estado=$2,pago_id=nullif($3,''),actualizado_en=$4,resultado=resultado || jsonb_build_object('errorConfirmacion', $5::text) where id=$1 and estado='processing'`, id, estado, pagoID, actualizado, detalle)
 	return err
 }
 

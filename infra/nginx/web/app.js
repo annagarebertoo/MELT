@@ -1,5 +1,6 @@
 const API = "/api/v1";
 const TOKEN_KEY = "melt.session";
+const PENDING_CHECKOUT_KEY = "melt.pendingCheckout";
 const INVITATION_KEY = "melt.pending-invitation";
 let invitation = null;
 const state = { page: 1, pageSize: 8, hasNext: false, search: "", category: "", priceMax: "", sort: "nombre", order: "asc", bookingTreatment: null, detailTreatment: null, cartTimer: null, selectedSlot: null, cartItems: [], cartSummary: null, checkoutKey: null, pendingMPReturn: null, cancelling: null, mode: "login", user: null, rewardRequests: new Map(), rewards: [], canjes: [], categories: [], professionals: [] };
@@ -999,6 +1000,7 @@ async function confirmCartPurchase() {
     const result = await request("/reservas/carrito/checkout", { method: "POST", body: JSON.stringify({ idempotencyKey: state.checkoutKey }) });
     const checkout = result.checkout || {};
     if (checkout.urlPago) {
+      try { sessionStorage.setItem(PENDING_CHECKOUT_KEY, checkout.id || ""); } catch { /* sin almacenamiento */ }
       setStatus("#cart-status", "Abriendo el checkout de Mercado Pago en modo de prueba…");
       window.location.assign(checkout.urlPago);
       return;
@@ -1027,39 +1029,59 @@ async function confirmCartPurchase() {
   } finally { button.disabled = !state.cartItems.length || !state.cartSummary; }
 }
 
+function storedPendingCheckout() {
+  try { return sessionStorage.getItem(PENDING_CHECKOUT_KEY) || ""; } catch { return ""; }
+}
+
+function clearPendingCheckout() {
+  try { sessionStorage.removeItem(PENDING_CHECKOUT_KEY); } catch { /* sin almacenamiento */ }
+}
+
+// Si el carrito tiene un pago en curso (por ejemplo, se perdió la URL de
+// retorno de Mercado Pago), se le pide a Reservas que lo concilie.
+async function reconcileCartPayment() {
+  const inProgress = state.cartItems.find((item) => item.checkoutId)?.checkoutId;
+  if (!inProgress || state.pendingMPReturn) return;
+  state.pendingMPReturn = { checkoutId: inProgress, paymentId: "" };
+  await processPaymentReturn();
+}
+
 async function processPaymentReturn() {
   const params = new URLSearchParams(window.location.search);
-  const checkoutId = state.pendingMPReturn?.checkoutId || params.get("checkout_id");
-  const paymentId = state.pendingMPReturn?.paymentId || params.get("order_id") || params.get("payment_id") || params.get("collection_id");
-  if (params.get("checkout_return") !== "1" && !state.pendingMPReturn) return;
+  const fromURL = params.get("checkout_return") === "1";
+  const checkoutId = state.pendingMPReturn?.checkoutId || params.get("checkout_id") || (fromURL ? storedPendingCheckout() : "");
+  const paymentId = state.pendingMPReturn?.paymentId || params.get("order_id") || params.get("payment_id") || params.get("collection_id") || "";
+  if (!fromURL && !state.pendingMPReturn) return;
   if (!token()) { setStatus("#cart-status", "Iniciá sesión con la misma cuenta para verificar el pago y confirmar la reserva.", true); return; }
-  if (!checkoutId || !paymentId) { setStatus("#cart-status", "Mercado Pago volvió sin datos suficientes para verificar el pago. Actualizá el carrito y contactá al equipo si ya pagaste.", true); return; }
+  if (!checkoutId) { setStatus("#cart-status", "Mercado Pago volvió sin datos suficientes para verificar el pago. Actualizá el carrito y contactá al equipo si ya pagaste.", true); return; }
   state.pendingMPReturn = { checkoutId, paymentId };
+  setStatus("#cart-status", "Verificando el pago con Mercado Pago…");
   const button = $("#cart-checkout");
   button.disabled = true;
   try {
-    const result = await request("/reservas/carrito/checkout/retorno", { method: "POST", body: JSON.stringify({ checkoutId, pagoId: paymentId }) });
+    const result = await request("/reservas/carrito/checkout/retorno", { method: "POST", body: JSON.stringify(paymentId ? { checkoutId, pagoId: paymentId } : { checkoutId }) });
     const checkout = result.checkout || {};
     if (checkout.estado === "confirmed") {
-      state.pendingMPReturn = null; state.checkoutKey = null;
+      state.pendingMPReturn = null; state.checkoutKey = null; clearPendingCheckout();
       setStatus("#cart-status", "Pago aprobado por Mercado Pago. La reserva quedó confirmada.");
       showToast("Pago aprobado y reserva confirmada.");
       await Promise.all([loadCart(), loadBookings()]);
       window.history.replaceState({}, "", window.location.pathname + window.location.hash);
     } else if (checkout.estado === "reverted") {
-      state.pendingMPReturn = null; state.checkoutKey = null;
+      state.pendingMPReturn = null; state.checkoutKey = null; clearPendingCheckout();
       setStatus("#cart-status", "Mercado Pago aprobó el cobro, pero no se pudo confirmar el turno. La seña fue devuelta y podés elegir otro horario.", true);
       await loadCart();
       window.history.replaceState({}, "", window.location.pathname + window.location.hash);
     } else if (checkout.estado === "approval_needs_recovery") {
       setStatus("#cart-status", "Mercado Pago aprobó el cobro, pero MELT no pudo confirmar la reserva ni completar la devolución. Contactá al equipo con el ID de checkout para resolverlo.", true);
     } else if (checkout.pagoEstado === "rejected" || checkout.estado === "rejected") {
-      state.pendingMPReturn = null; state.checkoutKey = null;
+      state.pendingMPReturn = null; state.checkoutKey = null; clearPendingCheckout();
       setStatus("#cart-status", "El pago fue rechazado. No se confirmó la reserva; podés volver a intentar el pago.", true);
       await loadCart();
       window.history.replaceState({}, "", window.location.pathname + window.location.hash);
     } else {
-      setStatus("#cart-status", "Mercado Pago informó que el pago sigue pendiente. Actualizá el carrito en unos segundos para volver a consultarlo.");
+      state.pendingMPReturn = null;
+      setStatus("#cart-status", "Mercado Pago todavía no informa el pago aprobado. Si ya pagaste, tocá Actualizar en unos segundos; si no, podés volver a Continuar al pago.");
     }
   } catch (error) {
     setStatus("#cart-status", error.message, true);
@@ -1379,7 +1401,7 @@ function initialize() {
   $("#logout-button").addEventListener("click", async () => { sessionStorage.removeItem(TOKEN_KEY); showSignedOut(); showToast("Cerraste sesión."); });
   $("#refresh-account").addEventListener("click", loadAccount);
   $("#refresh-bookings").addEventListener("click", loadBookings);
-  $("#refresh-cart").addEventListener("click", async () => { await loadCart(); await processPaymentReturn(); });
+  $("#refresh-cart").addEventListener("click", async () => { await loadCart(); if (state.pendingMPReturn || new URLSearchParams(window.location.search).get("checkout_return") === "1") await processPaymentReturn(); else await reconcileCartPayment(); });
   $("#cart-checkout").addEventListener("click", confirmCartPurchase);
   $("#refresh-benefits").addEventListener("click", async () => { await Promise.all([loadPoints(), loadBenefits()]); });
   $("#refresh-professional-turns").addEventListener("click", () => Promise.all([loadProfessionalAgenda(), loadProfessionalTurns()]));

@@ -26,6 +26,9 @@ type pagosFalso struct {
 	devoluciones  map[string]int
 	demoraVerify  time.Duration
 	importesSenas map[string]float64
+	// pagoEncontrado simula lo que Mercado Pago devuelve al buscar por
+	// external_reference; vacío significa que todavía no hay pago.
+	pagoEncontrado string
 }
 
 func (p *pagosFalso) totalDevoluciones() int {
@@ -119,6 +122,20 @@ func nuevoFixtureConsistencia(t *testing.T) *fixtureConsistencia {
 			f.pagos.mu.Unlock()
 			time.Sleep(demora)
 			_ = json.NewEncoder(w).Encode(paymentVerification{CheckoutID: req.Reference, PaymentID: req.PaymentID, Amount: req.Amount, Currency: "ARS", Status: estado, Approved: estado == "approved"})
+		case "/payments/lookup":
+			var req struct {
+				Amount    float64 `json:"importe"`
+				Reference string  `json:"referencia"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.pagos.mu.Lock()
+			pagoID, estado := f.pagos.pagoEncontrado, f.pagos.estado
+			f.pagos.mu.Unlock()
+			if pagoID == "" {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(paymentVerification{CheckoutID: req.Reference, PaymentID: pagoID, Amount: req.Amount, Currency: "ARS", Status: estado, Approved: estado == "approved"})
 		case "/payments/refunds":
 			f.pagos.mu.Lock()
 			f.pagos.devoluciones[r.Header.Get("Idempotency-Key")]++
@@ -328,9 +345,11 @@ func TestL1CheckoutIdempotenteBajoConcurrencia(t *testing.T) {
 		if err := f.db.QueryRow(`select sena from checkouts where id=$1`, ids[0]).Scan(&sena); err != nil || sena != importeSena(10000)+importeSena(8000) {
 			t.Fatalf("seña persistida=%v error=%v", sena, err)
 		}
-		otra, _ := f.checkout(cliente, "clave-distinta-02")
-		if otra.Code != http.StatusConflict {
-			t.Fatalf("otra clave sobre el mismo carrito debe rechazarse: %d %s", otra.Code, otra.Body.String())
+		// Una clave nueva (la página se recargó al volver de Mercado Pago) retoma
+		// el mismo checkout en lugar de fallar o crear otro.
+		otra, retomado := f.checkout(cliente, "clave-distinta-02")
+		if otra.Code != http.StatusCreated || retomado.ID != ids[0] {
+			t.Fatalf("otra clave sobre el mismo carrito debe retomar el checkout en curso: %d %s", otra.Code, otra.Body.String())
 		}
 		if n := f.contar(t, `select count(*) from checkouts where cliente_id=$1`, cliente); n != 1 {
 			t.Fatalf("una segunda clave creó otro checkout: %d", n)
@@ -566,4 +585,61 @@ func TestL1ControlDeAgendaSoportaPrimerasReservasSimultaneas(t *testing.T) {
 			t.Fatalf("filas de control=%d", n)
 		}
 	}
+}
+
+func TestL1PagoSinRetornoSeConciliaPorReferencia(t *testing.T) {
+	f := nuevoFixtureConsistencia(t)
+	f.retenerOK(t, "cliente-r", profesionalL1, facialL1, f.horario(9, 0))
+	res, order := f.checkout("cliente-r", "clave-conciliar-01")
+	if res.Code != http.StatusCreated || order.ID == "" {
+		t.Fatalf("checkout inicial: %d %s", res.Code, res.Body.String())
+	}
+	// Todavía no hay pago en Mercado Pago: el retorno sin ID informa pendiente.
+	sinPago := integrationRequestAs(f.router, http.MethodPost, "/carrito/checkout/retorno", fmt.Sprintf(`{"checkoutId":%q}`, order.ID), "cliente-r", "cliente")
+	if sinPago.Code != http.StatusOK || f.estadoCheckout(t, order.ID) != "processing" {
+		t.Fatalf("sin pago debe quedar pendiente: %d %s", sinPago.Code, sinPago.Body.String())
+	}
+	// El cliente pagó pero la URL de retorno se perdió y la página generó otra
+	// clave: "Continuar al pago" encuentra el pago aprobado y confirma, sin
+	// pedir otra preferencia ni cobrar de nuevo.
+	f.pagos.mu.Lock()
+	f.pagos.pagoEncontrado = "pago-conciliado-01"
+	preferencias := f.pagos.preferencias
+	f.pagos.mu.Unlock()
+	otra, confirmado := f.checkout("cliente-r", "clave-recargada-02")
+	if otra.Code != http.StatusOK || confirmado.ID != order.ID || confirmado.Estado != "confirmed" {
+		t.Fatalf("el pago encontrado debe confirmar el checkout en curso: %d %s", otra.Code, otra.Body.String())
+	}
+	f.pagos.mu.Lock()
+	nuevas := f.pagos.preferencias - preferencias
+	f.pagos.mu.Unlock()
+	if nuevas != 0 {
+		t.Fatalf("no debe crear otra preferencia de pago: %d", nuevas)
+	}
+	if n := f.contar(t, `select count(*) from turnos where cliente_id=$1 and estado='confirmado' and pago_id=$2`, "cliente-r", "pago-conciliado-01"); n != 1 {
+		t.Fatalf("turnos confirmados=%d, esperado 1", n)
+	}
+	if n := f.contar(t, `select count(*) from carritos_bloqueos where cliente_id=$1 and estado='pendiente_pago'`, "cliente-r"); n != 0 {
+		t.Fatalf("el carrito debe quedar vacío, quedan %d", n)
+	}
+	// Un retorno posterior sin ID devuelve el checkout ya confirmado.
+	tarde := integrationRequestAs(f.router, http.MethodPost, "/carrito/checkout/retorno", fmt.Sprintf(`{"checkoutId":%q}`, order.ID), "cliente-r", "cliente")
+	if tarde.Code != http.StatusOK || !strings.Contains(tarde.Body.String(), `"confirmed"`) || f.pagos.totalDevoluciones() != 0 {
+		t.Fatalf("retorno tardío: %d %s devoluciones=%d", tarde.Code, tarde.Body.String(), f.pagos.totalDevoluciones())
+	}
+}
+
+func TestTurnoCompletadoSigueOcupandoElHorario(t *testing.T) {
+	f := nuevoFixtureConsistencia(t)
+	inicio := f.horario(10, 0)
+	// Un turno ya marcado como realizado no conserva bloqueos, pero la
+	// restricción de exclusión lo sigue contando: no se debe poder retener ni
+	// cobrar ese horario.
+	if _, err := f.db.Exec(`insert into turnos (id,cliente_id,profesional_id,tratamiento_id,inicio,fin,estado) values ('turno-completado-1','cliente-x',$1,$2,$3,$4,'completado')`, profesionalL1, facialL1, inicio, inicio.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.retener(t, "cliente-y", profesionalL1, facialL1, inicio.Add(30*time.Minute)); res.Code == http.StatusCreated {
+		t.Fatalf("se retuvo un horario ocupado por un turno completado: %s", res.Body.String())
+	}
+	f.retenerOK(t, "cliente-y", profesionalL1, facialL1, inicio.Add(time.Hour))
 }

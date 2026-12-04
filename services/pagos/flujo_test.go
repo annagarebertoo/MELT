@@ -76,6 +76,15 @@ func (m *mpFalso) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		responder(map[string]any{"id": "pref-1", "init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=pref-1"})
 	case strings.HasPrefix(ruta, "GET /checkout/preferences/"):
 		responder(map[string]any{"init_point": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=renovada"})
+	case ruta == "GET /v1/payments/search":
+		ref := r.URL.Query().Get("external_reference")
+		results := []map[string]any{}
+		for _, p := range m.pagos {
+			if p["external_reference"] == ref {
+				results = append(results, p)
+			}
+		}
+		responder(map[string]any{"results": results})
 	case strings.HasPrefix(ruta, "GET /v1/payments/"):
 		id := strings.TrimPrefix(r.URL.Path, "/v1/payments/")
 		if p, ok := m.pagos[id]; ok {
@@ -384,6 +393,20 @@ func TestVerificacionDePagoYOrdenContraElCheckout(t *testing.T) {
 	}
 	if status, _ = e.pedir(t, http.MethodPost, "/payments/verify", map[string]any{"pagoId": "ORDTST9", "importe": 901.0, "moneda": "ARS", "referencia": "chk-v"}, nil); status != http.StatusConflict {
 		t.Fatalf("importe distinto en orden debe ser 409, obtuvo %d", status)
+	}
+}
+
+func TestBusquedaDePagoPorCheckout(t *testing.T) {
+	e := nuevoEntornoPagos(t)
+	e.mp.pagos["700"] = map[string]any{"id": 700, "status": "rejected", "external_reference": "chk-l", "transaction_amount": 900, "currency_id": "ARS"}
+	e.mp.pagos["701"] = map[string]any{"id": 701, "status": "approved", "external_reference": "chk-l", "transaction_amount": 900, "currency_id": "ARS"}
+	e.mp.pagos["702"] = map[string]any{"id": 702, "status": "approved", "external_reference": "chk-l", "transaction_amount": 1, "currency_id": "ARS"}
+	status, resp := e.pedir(t, http.MethodPost, "/payments/lookup", map[string]any{"importe": 900.0, "moneda": "ARS", "referencia": "chk-l"}, nil)
+	if status != http.StatusOK || resp["aprobado"] != true || resp["pagoId"] != "701" {
+		t.Fatalf("debe encontrar el pago aprobado del checkout: %d %v", status, resp)
+	}
+	if status, _ = e.pedir(t, http.MethodPost, "/payments/lookup", map[string]any{"importe": 900.0, "moneda": "ARS", "referencia": "chk-sin-pago"}, nil); status != http.StatusNotFound {
+		t.Fatalf("checkout sin pagos debe ser 404, obtuvo %d", status)
 	}
 }
 
